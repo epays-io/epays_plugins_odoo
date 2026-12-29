@@ -2819,12 +2819,14 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
 
     #=== A payment request ePays answered too late ===#
 
-    def _unanswered(self, udf2, age=timedelta(minutes=10), udf3=''):
+    NOTIFY_URL = 'https://shop.example.com/payment/epays/return/sandbox'
+
+    def _unanswered(self, udf2, age=timedelta(minutes=10), udf3='', notify_url=NOTIFY_URL):
         """ An unanswered request recorded `age` ago. """
         request = self.env['payment.epays.unanswered.request'].create({
             'provider_id': self.provider.id, 'environment': 'sandbox',
             'merchant_domain': 'shop.example.com', 'udf2': udf2, 'udf3': udf3,
-            'reference': udf2 or udf3,
+            'notify_url': notify_url, 'reference': udf2 or udf3,
         })
         self.env.cr.execute(
             "UPDATE payment_epays_unanswered_request SET create_date = %s WHERE id = %s",
@@ -2834,13 +2836,22 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         return request
 
     def _run_orphan_cron(self, listing=None, list_error=None, void_error=None, details=None):
-        """ Run the orphan cleanup; `details` maps a payment id to its details, or to an error. """
+        """ Run the orphan cleanup; `details` maps a payment id to its details, or to an error. By
+        default they are those of the listed payment, created by this shop. """
         calls = []
+
+        def get_default_details(payment_id):
+            item = next(item for item in listing['payments'] if item['paymentId'] == payment_id)
+            return {
+                'paymentId': payment_id, 'status': item['status'], 'notifyUrl': self.NOTIFY_URL,
+                'customFields': {'udf2': item.get('udf2', ''), 'udf3': item.get('udf3', '')},
+            }
 
         def handler(provider, method, path, **kwargs):
             calls.append((method, path))
             if method == 'GET' and '?' not in path:  # The details of one payment.
-                answer = details[path.rsplit('/', 1)[1]]
+                payment_id = path.rsplit('/', 1)[1]
+                answer = (details or {}).get(payment_id) or get_default_details(payment_id)
                 if isinstance(answer, Exception):
                     raise answer
                 return answer
@@ -2862,11 +2873,13 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         self._skip_without_sale()
         order = self._create_sale_order()
         Request = self.env['payment.epays.unanswered.request']
+        sent = []
 
         def pay_and_fail(error):
             """ Not `assertRaises`: Odoo's rolls back the database changes of its block, and the
             request is recorded precisely to survive the rollback of a failed payment. """
             def handler(provider, method, path, **kwargs):
+                sent.append(kwargs.get('payload'))
                 raise error
 
             tx = self._create_transaction('redirect', reference=False, **self._order_values(order))
@@ -2890,6 +2903,8 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         self.assertEqual(request.environment, 'sandbox')
         self.assertEqual(request.merchant_domain, 'shop.example.com')
         self.assertEqual(request.reference, tx.reference)
+        self.assertEqual(request.notify_url, sent[-1]['notifyUrl'], "The address as sent.")
+        self.assertIn('/payment/epays/return/sandbox', request.notify_url)
 
     def test_the_cron_voids_the_payments_left_by_an_unanswered_request(self):
         """ Only the pending payments of the order, old enough, that no transaction holds. """
@@ -2966,7 +2981,7 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
                     'createdAt': created_at.isoformat(timespec='seconds')}
 
         def detail(payment_id, **custom_fields):
-            data = {'paymentId': payment_id, 'status': 'pending'}
+            data = {'paymentId': payment_id, 'status': 'pending', 'notifyUrl': self.NOTIFY_URL}
             if custom_fields:
                 data['customFields'] = custom_fields
             return data
@@ -3003,9 +3018,9 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         )
         self.assertFalse(request.exists(), "A handled request is forgotten.")
 
-    def test_a_server_listing_udf3_spares_the_reads_of_an_invoice_orphan(self):
-        """ ePays of 2026-11-16 lists `udf3` and filters by it exactly: the listed value is trusted
-        as `udf2` is, whenever the payment was created, and no payment is read. """
+    def test_a_server_listing_udf3_spares_the_reads_of_other_invoices(self):
+        """ ePays of 2026-11-16 lists `udf3` and filters by it exactly: only the invoice's payment
+        is read, whenever it was created. """
         invoice = 'INV/2026/00014'
         request = self._unanswered('', udf3=invoice)
         earlier = request.create_date.replace(tzinfo=timezone.utc) - timedelta(hours=3)
@@ -3019,7 +3034,7 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
             item('OTHER-INVOICE', f'{invoice}3'),  # Matched by the search alone.
             item('BARE-LINK', ''),
             item('ORDER', invoice, udf2='S00001'),
-        ]}, details={})
+        ]})
 
         self.assertEqual(
             [(method, path) for method, path in calls if method != 'GET'], [
@@ -3027,8 +3042,47 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
                 ('POST', '/api/v2/Payments/ORPHAN/acknowledgement'),
             ],
         )
-        self.assertEqual(len([method for method, _path in calls if method == 'GET']), 1,
-                         "Only the list is read.")
+        self.assertEqual([path for method, path in calls[1:] if method == 'GET'],
+                         ['/api/v2/Payments/ORPHAN'], "Only the invoice's payment is read.")
+        self.assertFalse(request.exists())
+
+    def test_the_payment_of_another_shop_with_the_same_reference_is_not_voided(self):
+        """ Two shops on one API id number their documents alike, e.g. a site and its copy, and
+        no transaction here holds the other's payment, which its customer may be about to pay. """
+        other_shop = 'https://copy.example.com/payment/epays/return/sandbox'
+        for udf2, udf3 in (('S00113', ''), ('', 'INV/2026/00016')):
+            with self.subTest(udf2=udf2, udf3=udf3):
+                request = self._unanswered(udf2, udf3=udf3)
+                created_at = request.create_date.replace(tzinfo=timezone.utc)
+
+                def detail(payment_id, udf2=udf2, udf3=udf3, **values):
+                    return {'paymentId': payment_id, 'status': 'pending',
+                            'customFields': {'udf2': udf2, 'udf3': udf3}, **values}
+
+                details = {
+                    'OTHER-SHOP': detail('OTHER-SHOP', notifyUrl=other_shop),
+                    'ORPHAN': detail('ORPHAN', notifyUrl=self.NOTIFY_URL),
+                    # A server before 2026-11-11 does not report the address.
+                    'UNKNOWN': detail('UNKNOWN'),
+                    'EMPTY': detail('EMPTY', notifyUrl=''),
+                    'PAID': detail('PAID', notifyUrl=self.NOTIFY_URL, status='completed'),
+                }
+                calls = self._run_orphan_cron({'payments': [
+                    {'paymentId': payment_id, 'udf2': udf2, 'udf3': udf3, 'status': 'pending',
+                     'createdAt': created_at.isoformat(timespec='seconds')}
+                    for payment_id in details
+                ]}, details=details)
+
+                self.assertEqual([call for call in calls if call[0] != 'GET'], [
+                    ('DELETE', '/api/v2/Payments/ORPHAN'),
+                    ('POST', '/api/v2/Payments/ORPHAN/acknowledgement'),
+                ])
+                self.assertFalse(request.exists(), "Nothing is left to do.")
+
+    def test_a_request_recorded_without_its_return_address_voids_nothing(self):
+        """ Recorded before 18.0.1.0.11: its payment cannot be told from another shop's. """
+        request = self._unanswered('S00114', notify_url=False)
+        self.assertEqual(self._run_orphan_cron({'payments': []}), [])
         self.assertFalse(request.exists())
 
     def test_an_unanswered_request_needs_a_document_reference(self):
@@ -3048,7 +3102,7 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
             for payment_id in ('ORPHAN', 'UNREADABLE')
         ]}
         calls = self._run_orphan_cron(listing, details={
-            'ORPHAN': {'paymentId': 'ORPHAN', 'status': 'pending',
+            'ORPHAN': {'paymentId': 'ORPHAN', 'status': 'pending', 'notifyUrl': self.NOTIFY_URL,
                        'customFields': {'udf2': '', 'udf3': 'INV/2026/00013'}},
             'UNREADABLE': EpaysApiError("ePays: unreachable"),
         })
@@ -3065,11 +3119,11 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         calls = self._run_orphan_cron(
             listing, void_error=EpaysApiError("ePays: refused", http_status=409)
         )
-        self.assertEqual([method for method, _path in calls], ['GET', 'DELETE'])
+        self.assertEqual([method for method, _path in calls], ['GET', 'GET', 'DELETE'])
         self.assertTrue(request.exists())
 
         calls = self._run_orphan_cron(listing)
-        self.assertEqual([method for method, _path in calls], ['GET', 'DELETE', 'POST'])
+        self.assertEqual([method for method, _path in calls], ['GET', 'GET', 'DELETE', 'POST'])
         self.assertFalse(request.exists())
 
     def test_the_cron_waits_retries_and_gives_up_on_unanswered_requests(self):

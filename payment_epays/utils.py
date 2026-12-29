@@ -98,6 +98,7 @@ def read_payment(data):
         'created_at': data.get('createdAt'),
         'completed_at': get_first(data, 'completedAt', 'paidAt'),
         'page_lang': page_lang if page_lang in ('en', 'ar') else None,
+        'notify_url': data.get('notifyUrl'),  # Since 2026-11-11, and not listed.
         'udf2': custom_fields.get('udf2'),
         'udf3': custom_fields.get('udf3'),
         'listed_udf2': data.get('udf2'),

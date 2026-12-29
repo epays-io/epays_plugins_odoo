@@ -68,7 +68,7 @@ On 2026-11-22:
 |---|---|---|---|
 | Odoo 18.0.1.0.3 | The `Idempotency-Key` was built from the transaction reference, which returns after a rollback | After a payment request timed out, ePays refused every click on that order with 409 `IDEMPOTENCY_CONFLICT` for 24 hours. Seen on a live shop. Shops on 18.0.1.0.3 must upgrade | 18.0.1.0.4 (transaction id in the key); a random key in the next release |
 | WooCommerce 1.0.0 | The key is built from `home_url`, the order id and the attempt counter (section 3.5) | A site restored from a backup, or a copy keeping the live URL and keys, can repeat a key the original sent in the last 24 hours, and gets 409 on that click. Not seen on a live shop | Not yet: a random key in the next release |
-| Odoo 18.0.1.0.9, WooCommerce 1.0.0 | The orphan cleanup takes every pending payment with the order's reference (`udf2`) that no attempt of this shop holds (section 3.5) | Two shops on one API id with the same order number: each voids the other's pending payments. Seen in the end-to-end run of 2026-11-23, where one test shop voided the other's orphan. A live payment would be voided too, unless the customer is already at the bank. A neutralised Odoo copy is safe: its keys are cleared | Not yet: also compare `notifyUrl` with the shop's own return address |
+| Odoo 18.0.1.0.9, WooCommerce 1.0.0 | The orphan cleanup takes every pending payment with the order's reference (`udf2`) that no attempt of this shop holds (section 3.5) | Two shops on one API id with the same order number: each voids the other's pending payments. Seen in the end-to-end run of 2026-11-23, where one test shop voided the other's orphan. A live payment would be voided too, unless the customer is already at the bank. A neutralised Odoo copy is safe: its keys are cleared | Odoo 18.0.1.0.11, and the next WooCommerce release: the payment's `notifyUrl` must be the one the request sent |
 
 ## Terms
 
@@ -345,6 +345,8 @@ Read from `error.details.reason`, and turn each into a clear message for the adm
       production site and a copy of it on the same keys, and each would void the other's payments,
       including one a customer is about to pay. The test: a pending payment with the same reference
       and another shop's `notifyUrl` is not voided.
+      ePays does not list `notifyUrl`: read the payment, and compare with the address stored when the
+      request was sent. Without one on either side, leave the payment open: an orphan expires unpaid.
 
 ### 3.6 Return, notification and reading status
 
