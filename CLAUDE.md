@@ -40,7 +40,9 @@ docker run --rm --network epays-net -e HOST=epays-pg -e USER=odoo -e PASSWORD=od
 - End to end (`e2e/README.md`): a real shop in Chrome against the local ePays API and MPGS's test
   cards, local only, never in CI. `cd e2e && npm install && python scripts/shops.py up`, then
   `npm test` (`up --with-18.0.1.0.3` and `npm run test:18.0.1.0.3` reproduce that version's 409);
-  `python scripts/shops.py down` removes the shops. `e2e/` is outside the addon and its zip.
+  `python scripts/shops.py down` removes the shops. `up --shops 3` runs three tests at once. Every
+  scenario S1 to S30 has a test there too; states the real API cannot be made to hold are answers
+  changed by `docker/forward.py`. `e2e/` is outside the addon and its zip.
 - Release zip, from the tagged commit, without tests: `zip -r dist/payment_epays-<version>.zip payment_epays -x '*/__pycache__/*' '*.pyc' '*/tests/*'`.
 
 ## Architecture
