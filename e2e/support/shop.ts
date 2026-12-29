@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
 const STATE_DIR = path.resolve(__dirname, '..', '.state');
 /** The demo product every test buys: one variant, no optional products. */
@@ -12,26 +12,58 @@ export type PayOutcome = { to: 'epays' } | { to: 'error'; text: string };
 
 export interface OrderState {
   order: { id: number; name: string; state: string };
-  txs: Array<{ id: number; reference: string; state: string; provider_reference: string }>;
+  txs: Tx[];
 }
 
-/** The ePays API the shops were started with (`shops.py up --api`): `local` or `sandbox`. */
-export interface Api { api: 'local' | 'sandbox'; mode: string; host: string }
+export interface Tx {
+  id: number; reference: string; state: string; state_message: string; provider_reference: string;
+  epays_at_bank: boolean; epays_watch_until: string | false; epays_review_needed: boolean;
+  epays_review_releasable: boolean; epays_charge_refused: boolean; epays_expires_at: string;
+  epays_read_failed_at: string | false; epays_unapplied_reported: boolean;
+}
+const TX_FIELDS = ['reference', 'state', 'state_message', 'provider_reference', 'epays_at_bank',
+  'epays_watch_until', 'epays_review_needed', 'epays_review_releasable', 'epays_charge_refused',
+  'epays_expires_at', 'epays_read_failed_at', 'epays_unapplied_reported'];
 
-function readApi(): Api {
+/** What ePays answers about one payment, over the real API's answer: see `docker/forward.py`. */
+export interface PaymentAnswers {
+  details?: Record<string, unknown>;
+  readStatus?: number;
+  void?: { status: number; code: string; details?: Record<string, unknown> };
+}
+
+/** Payment details as ePays reports them (`GET /api/v2/Payments/{id}`). */
+export const COMPLETED = { status: 'completed', result: 'CAPTURED', responseCode: '00', transactionId: 'E2E1', inFlight: false };
+export const AT_BANK = { status: 'pending', inFlight: true };
+export const DECLINED = {
+  status: 'failed', result: 'Failed', responseCode: '51', transactionId: 'E2E2', inFlight: false,
+  responseDescription: { en: 'Insufficient funds.', ar: 'الرصيد غير كافٍ.' },
+};
+
+/** The ePays API the shops were started with (`shops.py up --api`): `local` or `sandbox`. */
+export interface Api { api: 'local' | 'sandbox'; shops: number; mode: string; host: string }
+
+export function readApi(): Api {
   try {
     return JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'api.json'), 'utf8'));
   } catch {
-    return { api: 'local', mode: 'localhost', host: 'localhost:7124' };
+    return { api: 'local', shops: 1, mode: 'localhost', host: 'localhost:7124' };
   }
 }
 
+/** The shops of `scripts/shops.py`: each worker testing the current code has its own. */
+const CURRENT_SHOPS = [['current', 8069], ['current2', 8071], ['current3', 8072]] as const;
+export function shopOf(testInfo: TestInfo): { key: string; baseURL: string } {
+  const [key, port] = testInfo.project.name === 'current' ? CURRENT_SHOPS[testInfo.parallelIndex] : ['v103', 8070];
+  return { key, baseURL: `http://127.0.0.1:${port}` };
+}
+
 export class Shop {
-  readonly key: 'current' | 'v103';
+  readonly key: string;
   readonly api: Api = readApi();
 
   constructor(readonly page: Page, readonly baseURL: string, testInfo: TestInfo) {
-    this.key = testInfo.project.name === 'current' ? 'current' : 'v103';
+    this.key = shopOf(testInfo).key;
   }
 
   /** The URLs of the ePays payment pages. */
@@ -45,6 +77,71 @@ export class Shop {
   /** Hold ePays's answers to the requests sent from now on: Odoo times out, ePays ran them. */
   holdAnswers(): void { fs.writeFileSync(this.flag, 'hold'); }
   releaseAnswers(): void { fs.rmSync(this.flag, { force: true }); }
+
+  private rules: { payments: Record<string, PaymentAnswers>; gatewayPages?: number } = { payments: {} };
+  private get rulesFile(): string { return path.join(STATE_DIR, `answers_${this.key}.json`); }
+  private writeRules(): void {
+    test.skip(this.api.api === 'sandbox', 'the forwarder cannot change what the sandbox answers');
+    fs.writeFileSync(this.rulesFile, JSON.stringify(this.rules));
+  }
+
+  /**
+   * From now on, ePays answers this about a payment: what the real API cannot be made to hold, such
+   * as a payment at the bank or one charged after its void. Everything else still comes from it.
+   */
+  epaysAnswers(paymentId: string, answers: PaymentAnswers): void {
+    this.rules.payments[paymentId] = answers;
+    this.writeRules();
+  }
+  epaysReports(paymentId: string, details: Record<string, unknown>): void { this.epaysAnswers(paymentId, { details }); }
+  /** The real API's own answers about this payment again. */
+  epaysAnswersTruly(paymentId: string): void {
+    delete this.rules.payments[paymentId];
+    this.writeRules();
+  }
+  /** List the merchant's gateways on this many pages: ePays's own, then a made-up one on each. */
+  listGatewayPages(pages: number): void {
+    this.rules.gatewayPages = pages;
+    this.writeRules();
+  }
+  /** Forget every changed answer and recorded request. */
+  resetAnswers(): void {
+    this.rules = { payments: {} };
+    fs.rmSync(this.rulesFile, { force: true });
+    fs.rmSync(`${this.rulesFile}.requests`, { force: true });
+  }
+  /** Record the requests Odoo sends to ePays from now on: `sentRequests`. */
+  recordRequests(): void { this.writeRules(); }
+  sentRequests(): Array<{ method: string; path: string; body: any }> {
+    const file = `${this.rulesFile}.requests`;
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  }
+
+  /**
+   * The calls Odoo made to ePays since `since`, e.g. `DELETE /123`; `POST ` creates a payment. ePays's
+   * notifications about payments of earlier tests can add reads of those.
+   */
+  callsSince(since: string): string[] {
+    const calls = this.logSince(since).matchAll(/sending (\w+) request to https:\/\/[^/]+\/api\/v2\/Payments(\S*)/g);
+    return [...calls].map(([, method, rest]) => `${method} ${rest}`);
+  }
+
+  /** Run SQL on the shop's database: for time passing, which no user can make happen. */
+  sql(query: string): string {
+    const result = spawnSync('docker', ['exec', 'epays-e2e-pg', 'psql', '-U', 'odoo', '-d', `e2e_${this.key}`,
+      '-v', 'ON_ERROR_STOP=1', '-Atc', query], { encoding: 'utf8' });
+    if (result.status !== 0) throw new Error(result.stderr);
+    return result.stdout.trim();
+  }
+  /** Make a transaction look created `minutes` earlier: the scheduled check leaves new ones alone. */
+  makeOlder(tx: { id: number }, minutes = 10): void {
+    this.sql(`UPDATE payment_transaction SET create_date = create_date - interval '${minutes} minutes' WHERE id = ${tx.id}`);
+  }
+  /** Leave `minutes` on a payment's link. */
+  setLinkMinutes(tx: { id: number }, minutes: number): void {
+    this.sql(`UPDATE payment_transaction SET epays_expires_at = date_trunc('second', now() AT TIME ZONE 'UTC') + interval '${minutes} minutes' WHERE id = ${tx.id}`);
+  }
 
   /** Odoo's log since `since` (an ISO date), for what the customer does not see. */
   logSince(since: string): string {
@@ -93,13 +190,16 @@ export class Shop {
 
   async addToCart(quantity = 1): Promise<void> {
     const [productId] = await this.rpc<number[]>('product.product', 'search', [[['default_code', '=', PRODUCT_CODE]]], { limit: 1 });
-    const result = await this.page.evaluate(async ({ productId, quantity }) => {
+    const add = () => this.page.evaluate(async ({ productId, quantity }) => {
       const response = await fetch('/shop/cart/update_json', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { product_id: productId, add_qty: quantity } }),
       });
       return (await response.json()).result;
     }, { productId, quantity });
+    let result = await add();
+    // After its order was cancelled, Odoo drops the session's cart and adds nothing the first time.
+    if (!result?.cart_quantity) result = await add();
     expect(result?.cart_quantity, 'the product is in the cart').toBeGreaterThan(0);
   }
 
@@ -127,11 +227,14 @@ export class Shop {
     return this.page.locator('input[name="o_payment_radio"][data-provider-code="epays"]').first();
   }
 
+  /** Odoo's dialogs, except the one that holds the payment form on the page of an invoice. */
+  private get dialogs() { return this.page.locator('.modal-dialog:visible:not(:has([name="o_payment_radio"]))'); }
+
   /** Click Pay with ePays: the browser reaches the ePays page, or Odoo shows an error. */
   async clickPay(timeout = 60_000): Promise<PayOutcome> {
     if (!(await this.epaysRadio.isChecked())) await this.epaysRadio.check({ force: true });
     await this.page.locator('button[name="o_payment_submit_button"]').click();
-    const dialog = this.page.locator('.modal-dialog .modal-body').first();
+    const dialog = this.dialogs.first();
     const reached = await Promise.race([
       this.page.waitForURL(this.paymentPages, { timeout }).then(() => 'epays' as const),
       dialog.waitFor({ state: 'visible', timeout }).then(() => 'error' as const),
@@ -145,7 +248,7 @@ export class Shop {
     const texts: string[] = [];
     await this.page.waitForTimeout(1000); // The second dialog opens just after the first.
     for (let i = 0; i < 6; i++) {
-      const open = this.page.locator('.modal-dialog:visible').last();
+      const open = this.dialogs.last();
       if (!(await open.count())) break;
       texts.push((await open.innerText()).replace(/\s+/g, ' ').trim());
       await open.locator('.btn-close, button:has-text("Close"), button:has-text("Ok")').first().click()
@@ -158,8 +261,77 @@ export class Shop {
   async orderState(orderId: number): Promise<OrderState> {
     const [order] = await this.rpc('sale.order', 'read', [[orderId], ['name', 'state']]);
     const txs = await this.rpc('payment.transaction', 'search_read', [[['sale_order_ids', 'in', [orderId]]]],
-      { fields: ['reference', 'state', 'provider_reference'], order: 'id' });
+      { fields: TX_FIELDS, order: 'id' });
     return { order, txs };
+  }
+
+  /** Take the unpaid payments of earlier tests out of the scheduled check, which reads them all. */
+  retireEarlierPayments(): void {
+    if (this.key === 'v103') return; // Its tests do not run the check, and it lacks these columns.
+    this.sql(`UPDATE payment_transaction SET epays_watch_until = NULL, create_date = create_date - interval '30 days',
+      epays_expires_at = epays_expires_at - interval '30 days' WHERE state IN ('draft', 'pending', 'error', 'cancel')
+      AND provider_reference IS NOT NULL AND create_date > now() AT TIME ZONE 'UTC' - interval '20 days'`);
+  }
+
+  returnURL(paymentId: string): string { return `${this.baseURL}/payment/epays/return/localhost?paymentId=${paymentId}`; }
+  /** ePays's server notification: no browser, no session. */
+  async notify(paymentId: string): Promise<Response> {
+    return fetch(this.returnURL(paymentId), { redirect: 'manual' });
+  }
+
+  /** A cart whose payment page was opened once. */
+  async startPayment(): Promise<{ orderId: number; tx: Tx }> {
+    const orderId = await this.cartOnPaymentStep();
+    expect((await this.clickPay()).to).toBe('epays');
+    const { txs } = await this.orderState(orderId);
+    return { orderId, tx: txs[0] };
+  }
+
+  /** Back in the shop, click Pay again. */
+  async payAgain(): Promise<PayOutcome> {
+    await this.openPaymentStep();
+    return this.clickPay();
+  }
+  /** Back in the shop, add a product to the cart and click Pay again. */
+  async payAgainWithMore(): Promise<PayOutcome> {
+    await this.page.goto('/shop/cart');
+    await this.addToCart();
+    return this.payAgain();
+  }
+
+  /** An order whose first payment was voided for a second one of the same amount (S5). */
+  async replacePayment(): Promise<{ orderId: number; first: Tx; second: Tx }> {
+    const { orderId, tx } = await this.startPayment();
+    this.setLinkMinutes(tx, 3);
+    expect((await this.payAgain()).to).toBe('epays');
+    const { txs: [first, second] } = await this.orderState(orderId);
+    expect([first.state, second.state]).toEqual(['cancel', 'draft']);
+    return { orderId, first, second };
+  }
+
+  /** The notes and messages on an order, as text. */
+  async notes(orderId: number): Promise<string[]> {
+    const messages = await this.rpc<Array<{ body: string }>>('mail.message', 'search_read',
+      [[['model', '=', 'sale.order'], ['res_id', '=', orderId]]], { fields: ['body'] });
+    return messages.map(message => message.body.replace(/<[^>]+>/g, ' '));
+  }
+  /** The emails to the company about a transaction. */
+  async alerts(tx: Tx): Promise<string[]> {
+    const mails = await this.rpc<Array<{ body_html: string }>>('mail.mail', 'search_read',
+      [[['subject', '=', `ePays: review transaction ${tx.reference}`]]], { fields: ['body_html'] });
+    return mails.map(mail => mail.body_html);
+  }
+
+  /** Open a transaction in the backend and click one of its buttons, confirming if asked. */
+  async clickOnTransaction(tx: Tx, button: string): Promise<void> {
+    const tab = await this.page.context().newPage();
+    await tab.goto(`/odoo/action-payment.action_payment_transaction/${tx.id}`);
+    const answered = tab.waitForResponse(/call_button/);
+    await tab.getByRole('button', { name: button }).click();
+    const confirm = tab.locator('.modal-footer .btn-primary');
+    if (button === 'Allow a New Payment') await confirm.click();
+    expect((await (await answered).json()).error).toBeUndefined();
+    await tab.close();
   }
 
   /** Run the addon's scheduled check now, as Odoo would every 15 minutes. */

@@ -9,18 +9,32 @@ They are not part of the addon: the release zip holds `payment_epays/` alone.
 
 ## What is covered
 
+Every scenario of the parity table in `CLAUDE.md` (S1 to S30), each named in the title of its test:
+
 | Test | Covers |
 |---|---|
 | `payment.spec.ts` | An approved card payment confirms the order. A declined card shows its reason on the payment step, and a retry on the same order voids the declined link and pays (S4) |
-| `retry.spec.ts` | Back from the ePays page and Pay again: with nothing changed, the same page (S1); with a changed cart, the old link voided and a new payment (S5) |
+| `retry.spec.ts` | Pay again on the same order: S1, S2, S3, S5, S6, S24, S26 |
+| `late-charge.spec.ts` | Money ePays took late, twice or for another amount, and its acknowledgement: S7, S10 to S16, S25, S27, S29 |
+| `scheduler.spec.ts` | The scheduled check: S8, S9, S24, S30 |
+| `waiting.spec.ts` | The return route and the waiting page: S17, S18 |
+| `admin.spec.ts` | What ePays is sent, and the merchant's side: S19 to S23, S28 |
 | `timeout.spec.ts` | A payment request ePays answers too late: the next click reaches the ePays page and pays, and the scheduled check voids the payment ePays created for the first click. Also the live failure of 18.0.1.0.3, where every next click got 409 `IDEMPOTENCY_CONFLICT` |
 
-Tests tagged `@card` pay with MPGS test cards; the 18.0.1.0.3 test runs only in its own project.
+Tests tagged `@card` pay with MPGS test cards through 3-D Secure; the 18.0.1.0.3 test runs only in its
+own project.
+
+The other tests take no card. The payments, voids, pages and acknowledgements are the real API's, but
+nobody can make it hold a payment at the bank, refuse a void or charge a voided payment on demand: for
+those, the forwarder changes its answer about that payment (*Changed answers* below). They show what
+the addon does with such an answer, not that ePays gives it.
 
 ## Prerequisites
 
 - **The local ePays API** answering on `https://localhost:7124`, from `epays_api_dotnet`
   (`dotnet run --project ePaysCore --launch-profile ePaysCore`).
+  Start it without a debugger: Visual Studio pauses the whole API on the exception of a cancelled
+  request, and the shops' calls then time out ("Could not establish the connection to the API").
 - **A merchant of that API** whose licence allows the domain `localhost` and the address
   `127.0.0.1`, with an active card (MPGS) gateway that accepts customers from Bahrain. The API's
   smoke tool creates one (`Tools/smoke`); the shops script then finds its credentials by itself.
@@ -35,10 +49,13 @@ Tests tagged `@card` pay with MPGS test cards; the 18.0.1.0.3 test runs only in 
 cd e2e
 npm install                        # once
 python scripts/shops.py up         # the current code's shop on http://127.0.0.1:8069 (admin/admin)
-npm test                           # every test of the current code (about 10 minutes)
+npm test                           # every test of the current code
 npm run test:no-card               # without card payments
 python scripts/shops.py down       # remove the shops, their database and the state folder
 ```
+
+`shops.py up --shops 3` starts three shops of the current code, on ports 8069, 8071 and 8072, and
+`npm test` then runs three tests at once, one on each.
 
 To reproduce the live failure of 18.0.1.0.3 as well, start its shop on port 8070 too:
 
@@ -66,7 +83,8 @@ npm test
 ```
 
 The shops reach the sandbox through an HTTPS proxy in their container, which holds answers as the
-forwarder does. Not checked there: the orphan cleanup (the sandbox's payment list ignores `status`
+forwarder does. Not checked there: the tests that change ePays's answers, which are skipped, as TLS passes through
+the proxy untouched; and the orphan cleanup (the sandbox's payment list ignores `status`
 and `udf2`, so the addon cannot tell its orphans). Acknowledgements reach it (HTTP 200 since
 2026-11-23). Its notifications cannot reach `127.0.0.1`: the browser's return confirms the payments.
 
@@ -82,12 +100,20 @@ in Localhost mode. Running it again keeps the database and updates the modules.
 - **A slow ePays.** While `.state/delay_<shop>.flag` exists, the forwarder holds ePays's answer for
   40 seconds, longer than the addon waits. ePays receives and runs the request, as when the live
   server answered too late. `Shop.holdAnswers()` creates the flag.
+- **Changed answers.** While a test has rules (`Shop.epaysAnswers()`, `.state/answers_<shop>.json`),
+  the forwarder ends TLS itself, with its own certificate that Odoo also trusts. It still sends each
+  request to the real API, and changes only what the rules name: fields of a payment, a failed read, a
+  refused void, more pages of gateways. The API's certificate is checked on that side.
+- **Time.** A test moves the dates of its own transaction in the database: a link about to expire, a
+  payment old enough for the scheduled check. That check runs only when a test calls it.
 - **The shop's address.** Odoo is opened on `127.0.0.1`, not `localhost`: the local ePays API sends
   HSTS for `localhost`, after which the browser opens the shop only over HTTPS.
 - **The customer.** The admin pays: a provider in Localhost mode cannot be published, so only staff
   see it. `docker/configure.py` gives the admin an address in Bahrain (`E2E_CUSTOMER_COUNTRY`), as a
   gateway can be limited to some countries.
-- **Isolation.** Each test cancels the admin's open carts first, and one test runs at a time.
+- **Isolation.** Each test first cancels the admin's open carts and takes the payments of earlier tests
+  out of the scheduled check, and one test runs at a time on a shop. The shops share one ePays
+  merchant, so each numbers its orders with its own prefix: the orphan cleanup goes by order number.
 
 ## Known limits
 
@@ -95,8 +121,6 @@ in Localhost mode. Running it again keeps the database and updates the modules.
   tests take turns over four test cards, and a test whose card is blocked is skipped with that reason,
   not failed: `npm run report` shows it. Several runs in an hour will skip more and more; a skipped
   test can be run alone later (`npx playwright test -g "<name>"`).
-- **One merchant for both shops.** The two shops number their orders alike, and the addon's orphan
-  cleanup goes by order number: the current shop's scheduled check can void a payment of the
-  18.0.1.0.3 shop. This is the gap listed in `CHECKLIST_ODOO.md`, not a test fault.
-- **A payment at the bank** cannot be held in a browser: ePays reports `inFlight` only while the bank
-  answers. The unit tests cover it.
+- **Only in the unit tests**: the exact limits that a browser adds nothing to, such as amounts that
+  differ by less than a fils (S15), and variants of a scenario, such as a held order whose other
+  payment is at the bank (S7).

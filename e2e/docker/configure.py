@@ -6,6 +6,7 @@ tests, gets an address in `E2E_CUSTOMER_COUNTRY`: a gateway can be limited to so
 """
 
 import os
+from datetime import datetime, timedelta
 
 odoo_env = globals()['env']
 
@@ -49,6 +50,14 @@ provider.write({
 epays_method = odoo_env['payment.method'].search([('code', '=', 'epays')], limit=1)
 epays_method.active = True
 provider.payment_method_ids = [(4, epays_method.id)]
+
+order_sequence = odoo_env['ir.sequence'].search([('code', '=', 'sale.order')])
+order_sequence.prefix = os.environ['E2E_ORDER_PREFIX']
+
+# The tests run the scheduled check themselves, when their scenario says so.
+odoo_env.ref('payment_epays.cron_epays_poll_pending').nextcall = (
+    datetime.now() + timedelta(days=7)
+).replace(microsecond=0)
 
 country = odoo_env['res.country'].search(
     [('code', '=', os.environ['E2E_CUSTOMER_COUNTRY'])], limit=1

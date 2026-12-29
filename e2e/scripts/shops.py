@@ -1,7 +1,7 @@
 # Part of ePays Payment Provider. See LICENSE file for full copyright and licensing details.
 """ Start, configure and stop the Odoo shops of the end-to-end tests. See `e2e/README.md`.
 
-    python e2e/scripts/shops.py up [--api local|sandbox] [--with-18.0.1.0.3]
+    python e2e/scripts/shops.py up [--api local|sandbox] [--shops 1|2|3] [--with-18.0.1.0.3]
     python e2e/scripts/shops.py down
     python e2e/scripts/shops.py status
 
@@ -27,16 +27,23 @@ NETWORK = 'epays-e2e'
 POSTGRES = 'epays-e2e-pg'
 ODOO_IMAGE = 'odoo:18'
 POSTGRES_IMAGE = 'postgres:16'
-MODULES = 'website_sale,account_payment,payment_epays'
+# `base_automation` lets a test refuse the completion of a payment, as another module could (S29).
+MODULES = 'website_sale,account_payment,base_automation,payment_epays'
 INSTALL_TIMEOUT = 900
 # The version a live shop ran when ePays refused its every click (409 IDEMPOTENCY_CONFLICT).
 V103_COMMIT = 'fb77586'
 V103_DIR = STATE_DIR / 'v18.0.1.0.3'
 
+# Each shop numbers its orders with its own prefix: they share one ePays merchant, and the addon's
+# orphan cleanup goes by order number. The tests of the current code run on `current`, `current2`...
+# at once, one worker on each.
 SHOPS = {
-    'current': {'port': 8069, 'db': 'e2e_current'},
-    'v103': {'port': 8070, 'db': 'e2e_v103'},
+    'current': {'port': 8069, 'db': 'e2e_current', 'prefix': 'S'},
+    'v103': {'port': 8070, 'db': 'e2e_v103', 'prefix': 'V'},
+    'current2': {'port': 8071, 'db': 'e2e_current2', 'prefix': 'T'},
+    'current3': {'port': 8072, 'db': 'e2e_current3', 'prefix': 'U'},
 }
+CURRENT_SHOPS = ('current', 'current2', 'current3')
 # The ePays API the shops use: the addon's mode, and the host of its payment pages.
 APIS = {
     'local': {'mode': 'localhost', 'host': 'localhost:7124'},
@@ -123,8 +130,15 @@ def start_shop(key, addons, api):
     name = container(key)
     run('docker', 'rm', '-f', name, check=False)
     command = (
-        'cat /etc/ssl/certs/ca-certificates.crt /e2e/state/ca.pem > /tmp/ca.pem 2>/dev/null; '
-        f'(python3 /e2e/docker/forward.py /e2e/state/delay_{key}.flag > /tmp/forward.log 2>&1 &); '
+        # The forwarder's own certificate, for the connections it answers itself.
+        'openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost '
+        '-addext subjectAltName=DNS:localhost -keyout /tmp/forward.key -out /tmp/forward.crt '
+        '2>/dev/null; '
+        # `awk 1` ends each file with a line break, which the API's certificate lacks.
+        'awk 1 /etc/ssl/certs/ca-certificates.crt /e2e/state/ca.pem /tmp/forward.crt '
+        '> /tmp/ca.pem 2>/dev/null; '
+        f'(python3 /e2e/docker/forward.py /e2e/state/delay_{key}.flag '
+        f'/e2e/state/answers_{key}.json > /tmp/forward.log 2>&1 &); '
         f'exec odoo --db_host {POSTGRES} --db_user odoo --db_password odoo -d {shop["db"]} '
         f'--db-filter=^{shop["db"]}$ -i {MODULES} --without-demo='
     )
@@ -161,6 +175,7 @@ def configure(key, api, api_id, master_key):
         'E2E_EPAYS_API_ID': api_id,
         'E2E_EPAYS_MASTER_KEY': master_key,
         'E2E_EPAYS_DOMAIN': merchant_domain(api),
+        'E2E_ORDER_PREFIX': shop['prefix'],
         'E2E_CUSTOMER_COUNTRY': os.environ.get('E2E_CUSTOMER_COUNTRY', 'BH'),
     }
     # `-e NAME` passes the value from this process's environment, so it is not on the command line.
@@ -188,7 +203,7 @@ def merchant_domain(api):
     return domain
 
 
-def up(api, with_v103):
+def up(api, count, with_v103):
     STATE_DIR.mkdir(exist_ok=True)
     merchant_domain(api)
     api_id, master_key = credentials(api)
@@ -196,10 +211,12 @@ def up(api, with_v103):
         ca_certificate()
     else:
         (STATE_DIR / 'ca.pem').unlink(missing_ok=True)
-    # The tests read which API the shops use, to know its payment pages.
-    (STATE_DIR / 'api.json').write_text(json.dumps({'api': api, **APIS[api]}), encoding='utf-8')
+    # The tests read which API the shops use, to know its payment pages, and how many shops to use.
+    (STATE_DIR / 'api.json').write_text(
+        json.dumps({'api': api, 'shops': count, **APIS[api]}), encoding='utf-8'
+    )
     start_postgres()
-    shops = {'current': REPO_DIR}
+    shops = dict.fromkeys(CURRENT_SHOPS[:count], REPO_DIR)
     if with_v103:
         shops['v103'] = v103_addons()
     for key, addons in shops.items():
@@ -232,11 +249,13 @@ def main():
     parser.add_argument('command', choices=('up', 'down', 'status'))
     parser.add_argument('--api', choices=tuple(APIS), default='local',
                         help="the local ePays API (default) or the ePays sandbox")
+    parser.add_argument('--shops', type=int, choices=(1, 2, 3), default=1,
+                        help="how many shops of the current code to run the tests on at once")
     parser.add_argument('--with-18.0.1.0.3', dest='with_v103', action='store_true',
                         help="also start 18.0.1.0.3 on port 8070, to reproduce its 409")
     args = parser.parse_args()
     if args.command == 'up':
-        up(args.api, args.with_v103)
+        up(args.api, args.shops, args.with_v103)
     elif args.command == 'down':
         down()
     else:
