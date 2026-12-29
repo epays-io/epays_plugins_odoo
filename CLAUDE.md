@@ -77,7 +77,10 @@ early for other providers.
      filters and lists `udf3` since 2026-11-16, and the listed value is trusted as `udf2` is. An
      older server ignores the filter, its `q` matches other invoices too, and it lists no `udf3`:
      only payments created around the request are read there
-     (`UNANSWERED_REQUEST_CREATION_MARGIN`) and voided if their own `udf3` is the invoice's. Each request has its own
+     (`UNANSWERED_REQUEST_CREATION_MARGIN`) and voided if their own `udf3` is the invoice's. Another
+     shop on the same API id can number its documents alike, so each payment is read and voided only
+     if its `notifyUrl` is the one stored with the request (`_epays_is_own_payment`); in doubt it is
+     left to expire. Each request has its own
      random idempotency key (`_epays_get_idempotency_key`): a rolled-back reference, and a
      restored or copied database, would repeat a derived one (409 `IDEMPOTENCY_CONFLICT`). Tests
      for it cannot use Odoo's `assertRaises`, which rolls the separate cursor's write back too.

@@ -24,10 +24,15 @@ class PaymentEpaysUnansweredRequest(models.Model):
     survives that rollback, and the scheduled ePays check then voids the pending payments of those
     documents that no transaction holds.
 
+    Another shop on the same API id can number its documents alike, and nobody here holds its
+    payments: a payment is voided only if its `notifyUrl` is the one this request sent. ePays does
+    not list it, so each payment is read first (`_epays_is_own_payment`). When in doubt it is left
+    open: an orphan expires unpaid, as nobody has its link, while another shop's customer may be
+    about to pay.
+
     ePays filters and lists payments by exact `udf2`, and by exact `udf3` since 2026-11-16. An older
     server ignores the `udf3` filter, finds the invoice only through its free-text search, which
-    also matches other invoices, and does not list `udf3`: there an invoice's payment is confirmed
-    by its own details before it is voided (`_epays_is_for_documents`).
+    also matches other invoices, and does not list `udf3` (`_epays_may_be_for_documents`).
     """
     _name = 'payment.epays.unanswered.request'
     _description = "ePays Unanswered Payment Request"
@@ -40,6 +45,8 @@ class PaymentEpaysUnansweredRequest(models.Model):
     merchant_domain = fields.Char()
     udf2 = fields.Char(string="Order References")
     udf3 = fields.Char(string="Invoice References")
+    # As sent: the scheduled check has no website, whose domain the address can be on.
+    notify_url = fields.Char(string="Return Address")
     reference = fields.Char(string="Transaction Reference")
 
     # Without either, the payment cannot be listed: `udf2` was required before invoices were.
@@ -50,16 +57,16 @@ class PaymentEpaysUnansweredRequest(models.Model):
     )]
 
     @api.model
-    def _epays_record(self, tx, environment, domain, custom_fields):
+    def _epays_record(self, tx, environment, domain, payload):
         """ Record a payment request ePays answered too late, in its own database transaction.
 
         :param recordset tx: The transaction of the request, as a `payment.transaction` record.
         :param str environment: The environment of the request.
         :param str domain: The merchant domain of the request.
-        :param dict custom_fields: The `customFields` of the request.
+        :param dict payload: The payload of the request.
         :return: None
         """
-        udf2, udf3 = custom_fields['udf2'], custom_fields['udf3']
+        udf2, udf3 = payload['customFields']['udf2'], payload['customFields']['udf3']
         if not (udf2 or udf3):  # A bare payment link: nothing to find its payment by.
             return
         with self.pool.cursor() as cr:
@@ -69,6 +76,7 @@ class PaymentEpaysUnansweredRequest(models.Model):
                 'merchant_domain': domain,
                 'udf2': udf2,
                 'udf3': udf3,
+                'notify_url': payload['notifyUrl'],
                 'reference': tx.reference,
             })
         _logger.warning(
@@ -144,7 +152,8 @@ class PaymentEpaysUnansweredRequest(models.Model):
         return is_finished
 
     def _epays_find_orphans(self):
-        """ Return the pending ePays payments of the request's documents that no transaction holds.
+        """ Return the pending ePays payments this shop created for the request's documents and that
+        no transaction holds.
 
         A payment younger than `const.UNANSWERED_REQUEST_MIN_AGE` is left alone: a click may still
         be waiting for it.
@@ -156,6 +165,8 @@ class PaymentEpaysUnansweredRequest(models.Model):
         :raise EpaysApiError: If ePays cannot list or read the payments.
         """
         self.ensure_one()
+        if not self.notify_url:  # Recorded before 18.0.1.0.11: nothing tells its payment apart.
+            return []
         now = datetime.now(timezone.utc)
         orphans = []
         for payment in epays_utils.read_payment_list(self._epays_list_pending_payments()):
@@ -168,7 +179,8 @@ class PaymentEpaysUnansweredRequest(models.Model):
                 and created_at
                 and now - created_at >= const.UNANSWERED_REQUEST_MIN_AGE
                 and not self._epays_is_held(payment_id)
-                and self._epays_is_for_documents(payment_id, details, created_at)
+                and self._epays_may_be_for_documents(details, created_at)
+                and self._epays_is_own_payment(payment_id)
             )
             if is_orphan:
                 orphans.append(payment_id)
@@ -222,22 +234,21 @@ class PaymentEpaysUnansweredRequest(models.Model):
             environment=self.environment, domain=self.merchant_domain,
         )
 
-    def _epays_is_for_documents(self, payment_id, details, created_at):
-        """ Return whether a listed payment is one of the request's documents.
+    def _epays_may_be_for_documents(self, details, created_at):
+        """ Return whether a listed payment may be one of the request's documents, and is worth
+        reading.
 
         The listed `udf2`, and `udf3` on a server that lists it (since 2026-11-16), are exact. An
-        older server lists no `udf3`: an invoice's payment is then read, and only if it was created
-        within `const.UNANSWERED_REQUEST_CREATION_MARGIN` of the request, which keeps the reads few
+        older server lists no `udf3`: only a payment created within
+        `const.UNANSWERED_REQUEST_CREATION_MARGIN` of the request is read, which keeps the reads few
         on a server whose search matched other invoices, or that ignores the search too.
 
         Note: self.ensure_one()
 
-        :param str payment_id: The ePays payment id.
         :param dict details: The listed payment, as read by `epays_utils.read_payment`.
         :param datetime created_at: When ePays created it, timezone-aware.
-        :return: Whether it is.
+        :return: Whether it may be.
         :rtype: bool
-        :raise EpaysApiError: If ePays cannot read the payment.
         """
         self.ensure_one()
         listed_udf2 = str(details['listed_udf2'] or '').strip()
@@ -248,14 +259,14 @@ class PaymentEpaysUnansweredRequest(models.Model):
         if details['listed_udf3'] is not None:
             return str(details['listed_udf3']).strip() == self.udf3
         requested_at = self.create_date.replace(tzinfo=timezone.utc)
-        return (
-            abs(created_at - requested_at) <= const.UNANSWERED_REQUEST_CREATION_MARGIN
-            and self._epays_is_invoice_orphan(payment_id)
-        )
+        return abs(created_at - requested_at) <= const.UNANSWERED_REQUEST_CREATION_MARGIN
 
-    def _epays_is_invoice_orphan(self, payment_id):
+    def _epays_is_own_payment(self, payment_id):
         """ Return whether ePays's own details show the payment as a pending one of the request's
-        invoices, with no sales order: for a server that does not list `udf3`.
+        documents that this shop created: its `notifyUrl` is the one the request sent.
+
+        A server that does not report the `notifyUrl` (before 2026-11-11) or the `customFields` is
+        never a match.
 
         Note: self.ensure_one()
 
@@ -270,12 +281,18 @@ class PaymentEpaysUnansweredRequest(models.Model):
             environment=self.environment, domain=self.merchant_domain,
         )
         details = epays_utils.read_payment(payment_data)
-        # `read_payment` gives `None` for a server without `customFields`: never a match.
-        return (
-            epays_utils.get_payment_state(payment_data)[0] == 'pending'
-            and not str(details['udf2'] or '').strip()
-            and str(details['udf3'] or '').strip() == self.udf3
-        )
+        if epays_utils.get_payment_state(payment_data)[0] != 'pending':
+            return False
+        udf2, udf3 = (str(details[name] or '').strip() for name in ('udf2', 'udf3'))
+        if udf2 != (self.udf2 or '') or (not udf2 and udf3 != self.udf3):
+            return False
+        if str(details['notify_url'] or '').strip() != self.notify_url:
+            _logger.info(
+                "left the ePays payment %s of %s open: it was not created with this shop's return "
+                "address", payment_id, self.udf2 or self.udf3,
+            )
+            return False
+        return True
 
     def _epays_acknowledge_orphan(self, payment_id):
         """ Acknowledge a voided orphan: it took no money, and would bury in ePays's unacknowledged

@@ -2,6 +2,16 @@
 
 Each version is for Odoo 18.0. Update notes are in [README.md](README.md#version-history).
 
+## 18.0.1.0.11
+
+- The scheduled check no longer voids the payments of another shop. After a payment request timed
+  out, it voided every pending ePays payment with that order or invoice number that no transaction
+  held. Another shop on the same API id, e.g. a copy of the site on the same keys, can have the same
+  number: its customer's open payment was voided too. A payment is now voided only if it was created
+  with the return address the request sent. On an ePays server before 2026-11-11, which does not
+  report that address, such a payment is left to expire unpaid.
+  Two databases with the same address and the same keys still cannot be told apart.
+
 ## 18.0.1.0.10
 
 - Each payment request sends a new random `Idempotency-Key`. ePays keeps a key for 24 hours and
