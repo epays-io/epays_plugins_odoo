@@ -28,6 +28,10 @@ IP_ECHO_URLS = (
 # Apps > Upgrade fail, as Odoo recomputes the providers' colour before the column exists.
 SERVER_IP_PARAM = 'payment_epays.server_ip'
 
+# The system parameter holding the id of the last transaction the scheduled check read, when it ran
+# out of time: the next run goes on from there. Absent when every transaction had its turn.
+CRON_POSITION_PARAM = 'payment_epays.cron_position'
+
 # The API paths used by the addon.
 PAYMENTS_PATH = '/api/v2/Payments'
 ACKNOWLEDGEMENT_ENDPOINT = '/acknowledgement'
@@ -182,6 +186,21 @@ CRON_MIN_AGE = timedelta(minutes=5)
 CRON_MAX_AGE = timedelta(days=3)
 # How often it runs, as in `data/ir_cron.xml`.
 CRON_INTERVAL = timedelta(minutes=15)
+# Odoo kills a worker whose scheduled jobs take longer than `limit_time_real_cron` (by default
+# `limit_time_real`, 120 seconds), and the next run would start over. The time a worker waited for
+# work, up to 69 seconds, counts too, so about 50 are left. The check therefore stops by itself
+# after this many seconds, or what a lower limit leaves, but not before the minimum. The call in
+# progress then still ends.
+CRON_WORKER_WAIT = 70
+CRON_MAX_TIME = 40
+CRON_MIN_TIME = 10
+# The part of that time for reading payments, and for each of the two other steps: voiding orphans
+# and post-processing.
+CRON_POLL_SHARE = 0.5
+CRON_STEP_SHARE = 0.25
+# When it stops with payments left to read, it runs again after this long. Odoo drops the triggers
+# that are due when a job ends, so one for right now would be lost.
+CRON_FOLLOW_UP_DELAY = timedelta(minutes=1)
 # A payment still pending this long after its link expired is voided on ePays.
 CRON_VOID_GRACE_PERIOD = timedelta(minutes=30)
 # ePays cannot always stop a customer who is already past its payment page: a payment voided or

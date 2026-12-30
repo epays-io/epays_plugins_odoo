@@ -12,4 +12,6 @@ def post_init_hook(env):
 
 def uninstall_hook(env):
     reset_payment_provider(env, 'epays')
-    env['ir.config_parameter'].sudo().search([('key', '=', 'payment_epays.server_ip')]).unlink()
+    env['ir.config_parameter'].sudo().search([
+        ('key', 'in', ('payment_epays.server_ip', 'payment_epays.cron_position')),
+    ]).unlink()

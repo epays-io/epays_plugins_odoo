@@ -985,6 +985,114 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         self.assertNotIn(tx_processed, post_processed_txs)
         self.assertEqual(set(post_processed_txs.mapped('provider_code')), {'epays'})
 
+    def _create_waiting_transactions(self, count, **values):
+        """ Create transactions the scheduled check reads, oldest first. """
+        txs = self.env['payment.transaction']
+        for _i in range(count):
+            tx = self._create_epays_transaction(state='pending', **values)
+            self._set_create_date(tx, fields.Datetime.now() - timedelta(minutes=20))
+            txs |= tx
+        return txs
+
+    def _run_cron_out_of_time(self):
+        """ Run the scheduled check with time for one item of each step.
+
+        :return: The ids of the ePays payments it read, and the mock of the post-processing.
+        """
+        polled = []
+
+        def handler(provider, method, path, **kwargs):
+            polled.append(path.rsplit('/', 1)[1])
+            return {'status': 'Pending'}
+
+        with patch.object(const, 'CRON_POLL_SHARE', 0), patch.object(const, 'CRON_STEP_SHARE', 0):
+            post_process_mock = self._run_cron(handler)
+        return polled, post_process_mock
+
+    def _get_cron_position(self):
+        return self.env['ir.config_parameter'].sudo().get_param(const.CRON_POSITION_PARAM)
+
+    def _get_cron_triggers(self):
+        cron = self.env.ref('payment_epays.cron_epays_poll_pending')
+        return self.env['ir.cron.trigger'].search([('cron_id', '=', cron.id)])
+
+    def test_cron_out_of_time_goes_on_where_it_stopped(self):
+        """ Odoo stops a long job. Were each run to start over, the last payments would never be
+        read. """
+        txs = self._create_waiting_transactions(3)
+        now = fields.Datetime.now()
+
+        self.assertEqual(self._run_cron_out_of_time()[0], [txs[0].provider_reference])
+        self.assertEqual(self._get_cron_position(), str(txs[0].id))
+        trigger = self._get_cron_triggers()
+        self.assertEqual(len(trigger), 1, "A follow-up run reads the others.")
+        self.assertGreater(trigger.call_at, now, "Odoo drops the triggers due when a job ends.")
+        self.assertLess(trigger.call_at, now + const.CRON_INTERVAL)
+
+        self.assertEqual(self._run_cron_out_of_time()[0], [txs[1].provider_reference])
+        self.assertEqual(self._run_cron_out_of_time()[0], [txs[2].provider_reference])
+        self.assertFalse(self._get_cron_position(), "Every payment had its turn.")
+        self.assertEqual(len(self._get_cron_triggers()), 2, "The last run needs no follow-up.")
+
+        self.assertEqual(self._run_cron_out_of_time()[0], [txs[0].provider_reference])
+
+    def test_cron_goes_on_after_a_failed_read_out_of_time(self):
+        txs = self._create_waiting_transactions(2)
+        with patch.object(const, 'CRON_POLL_SHARE', 0):
+            self._run_cron_while_epays_is_down()
+        self.assertEqual(self._get_cron_position(), str(txs[0].id))
+        self.assertEqual(self._run_cron_out_of_time()[0], [txs[1].provider_reference])
+
+    def test_cron_in_time_reads_all_and_needs_no_follow_up(self):
+        txs = self._create_waiting_transactions(3)
+        polled = []
+
+        def handler(provider, method, path, **kwargs):
+            polled.append(path.rsplit('/', 1)[1])
+            return {'status': 'Pending'}
+
+        self._run_cron(handler)
+        self.assertEqual(polled, txs.mapped('provider_reference'), "Oldest first.")
+        self.assertFalse(self._get_cron_position())
+        self.assertFalse(self._get_cron_triggers())
+
+    def test_cron_ignores_an_unreadable_position(self):
+        tx = self._create_waiting_transactions(1)
+        self.env['ir.config_parameter'].sudo().set_param(const.CRON_POSITION_PARAM, 'x1')
+        self.assertEqual(self._run_cron_out_of_time()[0], [tx.provider_reference])
+        self.assertFalse(self._get_cron_position())
+
+    def test_cron_out_of_time_still_runs_its_other_steps(self):
+        self._create_waiting_transactions(2)
+        tx_done = self._create_epays_transaction(state='done', is_post_processed=False)
+        self._create_epays_transaction(state='done', is_post_processed=False)
+        Request = type(self.env['payment.epays.unanswered.request'])
+        with patch.object(Request, '_cron_void_orphan_payments', autospec=True) as orphans_mock:
+            _polled, post_process_mock = self._run_cron_out_of_time()
+        self.assertEqual(orphans_mock.call_count, 1)
+        self.assertEqual(post_process_mock.call_count, 1, "Its own time was over too.")
+        self.assertEqual(post_process_mock.call_args.args[0], tx_done, "Oldest first.")
+
+    def test_cron_ends_before_odoo_stops_it(self):
+        """ A worker's wait for work, up to 69 seconds, counts towards Odoo's limit. """
+        self.assertLessEqual(const.CRON_POLL_SHARE + 2 * const.CRON_STEP_SHARE, 1)
+        self.assertLessEqual(
+            const.CRON_WORKER_WAIT + const.CRON_MAX_TIME + const.REQUEST_TIMEOUT, 120
+        )
+        Transaction = self.env['payment.transaction']
+        for cron_limit, limit, expected in [
+            (-1, 120, 40), (-1, 100, 30), (100, 120, 30), (0, 120, 40), (3600, 120, 40),
+            (-1, 60, 10),  # Less than a worker's wait.
+            (0, 0, 40),
+        ]:
+            with self.subTest(cron_limit=cron_limit, limit=limit), \
+                    patch.dict(config.options, {
+                        'limit_time_real_cron': cron_limit, 'limit_time_real': limit,
+                    }), \
+                    patch(f'{TX_LOGGER}.time.monotonic', return_value=1000):
+                self.assertEqual(Transaction._epays_get_cron_deadline(1), 1000 + expected)
+                self.assertEqual(Transaction._epays_get_cron_deadline(0.5), 1000 + expected / 2)
+
     def _skip_if_post_processing_is_stubbed(self):
         if self.account_payment_installed and self.enable_post_process_patcher:
             self.skipTest(
@@ -2835,7 +2943,9 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         request.invalidate_recordset(['create_date'])
         return request
 
-    def _run_orphan_cron(self, listing=None, list_error=None, void_error=None, details=None):
+    def _run_orphan_cron(
+        self, listing=None, list_error=None, void_error=None, details=None, deadline=None
+    ):
         """ Run the orphan cleanup; `details` maps a payment id to its details, or to an error. By
         default they are those of the listed payment, created by this shop. """
         calls = []
@@ -2864,7 +2974,7 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         with self._patch_make_request(handler), \
                 patch.object(self.env.cr, 'commit'), patch.object(self.env.cr, 'rollback'), \
                 mute_logger('odoo.addons.payment_epays.models.payment_epays_unanswered_request'):
-            self.env['payment.epays.unanswered.request']._cron_void_orphan_payments()
+            self.env['payment.epays.unanswered.request']._cron_void_orphan_payments(deadline)
         return calls
 
     @mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER,
@@ -3084,6 +3194,15 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         request = self._unanswered('S00114', notify_url=False)
         self.assertEqual(self._run_orphan_cron({'payments': []}), [])
         self.assertFalse(request.exists())
+
+    def test_the_orphan_cleanup_stops_when_its_time_is_over(self):
+        """ The first request is always handled, and the next run finds the others. """
+        first, second = self._unanswered('S00115'), self._unanswered('S00116')
+        self._run_orphan_cron({'payments': []}, deadline=0)
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists())
+        self._run_orphan_cron({'payments': []}, deadline=0)
+        self.assertFalse(second.exists())
 
     def test_an_unanswered_request_needs_a_document_reference(self):
         """ The cleanup lists a payment by `udf2` or `udf3`: a request with neither is refused. """
