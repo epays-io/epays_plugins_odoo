@@ -70,7 +70,11 @@ early for other providers.
      amount/currency/udf fields to match (`_epays_get_mismatches`), otherwise error.
   4. `_cron_epays_poll_pending` (`data/ir_cron.xml`) polls pending transactions in an age window and
      voids expired links on ePays, and the links of cancelled documents: this addon depends on
-     `payment` alone and cannot extend the cancellation of an order.
+     `payment` alone and cannot extend the cancellation of an order. It reads the oldest first and
+     stops before Odoo's time limit for a job (`const.CRON_MAX_TIME`; a worker's wait of up to 69
+     seconds counts towards that limit), as a stopped job starts over:
+     the position is kept in `const.CRON_POSITION_PARAM`, and a follow-up run goes on from there. The
+     orphan cleanup and the post-processing have their own time in each run.
   5. A payment request that times out (`const.PAYMENT_REQUEST_TIMEOUT`) is rolled back, but ePays
      may still create the payment. `payment.epays.unanswered.request` records it in its own cursor
      (it must survive the rollback), and the cron voids the documents' pending payments that no

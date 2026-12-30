@@ -2,6 +2,16 @@
 
 Each version is for Odoo 18.0. Update notes are in [README.md](README.md#version-history).
 
+## 18.0.1.0.12
+
+- The scheduled check reads every open payment, also in a shop with more than one run can read. Odoo
+  stops a scheduled job after 120 seconds by default, its worker's wait for work included, which
+  leaves about 50, and each run started over with the newest payment. When there were many, or ePays
+  was slow, the oldest were never read, orphans of timed-out requests were not voided, and the check
+  post-processed no finished payment. It now reads the oldest first, stops in time by itself, and a
+  follow-up run goes on a minute later where it stopped. Its other two steps have their own time in
+  every run.
+
 ## 18.0.1.0.11
 
 - The scheduled check no longer voids the payments of another shop. After a payment request timed

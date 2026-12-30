@@ -15,7 +15,7 @@ from werkzeug import urls
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
 from odoo.http import request
-from odoo.tools import SQL
+from odoo.tools import SQL, config
 from odoo.tools.lru import LRU
 
 from odoo.addons.payment_epays import const
@@ -2076,10 +2076,50 @@ class PaymentTransaction(models.Model):
         That includes recently cancelled transactions: ePays can still charge their payment.
         Each transaction is committed separately so that one failure does not block the others.
 
+        Each of the three steps has its own time, so that a long list of payments, or a slow ePays,
+        does not keep the others from running (see `const.CRON_MAX_TIME`).
+
         :return: None
         """
+        self._cron_epays_poll()
+        self.env['payment.epays.unanswered.request']._cron_void_orphan_payments(
+            self._epays_get_cron_deadline(const.CRON_STEP_SHARE)
+        )
+        self._cron_epays_post_process()
+
+    @api.model
+    def _epays_get_cron_deadline(self, share):
+        """ Return when a step of the scheduled check has to stop, for the whole check to end before
+        Odoo stops it.
+
+        :param float share: The part of the check's time that the step may take.
+        :return: The deadline, on the clock of `time.monotonic`.
+        :rtype: float
+        """
+        limit = config['limit_time_real_cron']
+        if not limit or limit < 0:  # Unset, or no limit: the other jobs still wait for this one.
+            limit = config['limit_time_real']
+        seconds = const.CRON_MAX_TIME
+        if limit and limit > 0:
+            seconds = min(seconds, max(limit - const.CRON_WORKER_WAIT, const.CRON_MIN_TIME))
+        return time.monotonic() + seconds * share
+
+    @api.model
+    def _cron_epays_poll(self):
+        """ Poll ePays for the transactions whose result is still unknown, oldest first.
+
+        When the time is over, the position is stored and a follow-up run goes on from there: were
+        each run to start over, the same transactions would be left out every time.
+
+        :return: None
+        """
+        deadline = self._epays_get_cron_deadline(const.CRON_POLL_SHARE)
+        ICP = self.env['ir.config_parameter'].sudo()
+        stored_position = ICP.get_param(const.CRON_POSITION_PARAM) or ''
+        position = int(stored_position) if stored_position.isdecimal() else 0
         now = fields.Datetime.now()
         txs_to_poll = self.search([
+            ('id', '>', position),
             ('provider_id.code', '=', 'epays'),
             ('provider_reference', '!=', False),
             ('create_date', '<=', now - const.CRON_MIN_AGE),
@@ -2091,8 +2131,8 @@ class PaymentTransaction(models.Model):
             ('epays_expires_at', '>=', now - const.CRON_VOID_GRACE_PERIOD),
             '&', ('state', 'in', ('draft', 'pending', 'error', 'cancel')),
             ('epays_watch_until', '>=', now),
-        ])
-        for tx in txs_to_poll:
+        ], order='id')
+        for index, tx in enumerate(txs_to_poll, start=1):
             reference = tx.reference
             try:
                 with self.env.cr.savepoint():
@@ -2116,19 +2156,44 @@ class PaymentTransaction(models.Model):
                     reference,
                 )
                 self.env.cr.rollback()
+            if index < len(txs_to_poll) and time.monotonic() >= deadline:
+                _logger.info(
+                    "checked %s ePays payments; the next run checks the other %s",
+                    index, len(txs_to_poll) - index,
+                )
+                ICP.set_param(const.CRON_POSITION_PARAM, tx.id)
+                cron = self.env.ref(
+                    'payment_epays.cron_epays_poll_pending', raise_if_not_found=False
+                )
+                if cron:
+                    cron._trigger(at=fields.Datetime.now() + const.CRON_FOLLOW_UP_DELAY)
+                self.env.cr.commit()
+                return
 
-        self.env['payment.epays.unanswered.request']._cron_void_orphan_payments()
+        if stored_position:  # Every transaction had its turn: the next run starts over.
+            ICP.set_param(const.CRON_POSITION_PARAM, False)
+            self.env.cr.commit()
 
+    @api.model
+    def _cron_epays_post_process(self):
+        """ Post-process the finished ePays transactions, oldest first, until the time is over. The
+        next run finds the others, as those done are no longer picked.
+
+        :return: None
+        """
+        deadline = self._epays_get_cron_deadline(const.CRON_STEP_SHARE)
         # Odoo's own post-processing cron is inactive when no provider is enabled, e.g. when ePays
         # was disabled while payments were in progress.
         txs_to_post_process = self.search([
             ('provider_id.code', '=', 'epays'),
             ('state', 'in', ('done', 'cancel', 'error')),
             ('is_post_processed', '=', False),
-            ('last_state_change', '>=', now - const.CRON_POST_PROCESS_LIMIT),
-        ])
-        if txs_to_post_process:  # An empty recordset would post-process every transaction.
-            txs_to_post_process._cron_post_process()
+            ('last_state_change', '>=', fields.Datetime.now() - const.CRON_POST_PROCESS_LIMIT),
+        ], order='id')
+        for tx in txs_to_post_process:  # Never an empty recordset: it would mean every transaction.
+            tx._cron_post_process()
+            if time.monotonic() >= deadline:
+                break
 
     def _epays_poll(self):
         """ Poll the payment status of the transaction and apply it, voiding an expired link, the

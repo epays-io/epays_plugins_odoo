@@ -1,6 +1,7 @@
 # Part of ePays Payment Provider. See LICENSE file for full copyright and licensing details.
 
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
@@ -85,18 +86,21 @@ class PaymentEpaysUnansweredRequest(models.Model):
         )
 
     @api.model
-    def _cron_void_orphan_payments(self):
+    def _cron_void_orphan_payments(self, deadline=None):
         """ Void the payments left by the requests ePays answered too late.
 
         A request is handled once no click can still be waiting for its answer, and given up after
         `const.UNANSWERED_REQUEST_MAX_AGE`. Each one is committed separately.
 
+        :param float deadline: When to stop, on the clock of `time.monotonic`; the next run handles
+                               the others. At least one request is handled.
         :return: None
         """
         now = fields.Datetime.now()
-        for request in self.search([
-            ('create_date', '<=', now - const.UNANSWERED_REQUEST_MIN_AGE),
-        ]):
+        requests = self.search([('create_date', '<=', now - const.UNANSWERED_REQUEST_MIN_AGE)])
+        for index, request in enumerate(requests):
+            if index and deadline is not None and time.monotonic() >= deadline:
+                break
             reference = request.reference
             if request.create_date < now - const.UNANSWERED_REQUEST_MAX_AGE:
                 _logger.warning(

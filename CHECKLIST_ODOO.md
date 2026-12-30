@@ -44,10 +44,10 @@ with the API calls, parameters and curl commands. Read the guide first.
 This checklist comes from the two existing integrations. Read their code when an item is unclear, but
 follow this checklist where they differ from it.
 
-| Integration | Repository | Version | State on 2026-11-06 |
+| Integration | Repository | Version | State on 2026-12-30 |
 |---|---|---|---|
-| Odoo 18 addon | `epays-io/epays_plugins_odoo` | 18.0.1.0.8 | On `18.0`, the branch the Odoo Apps Store scans |
-| WooCommerce plugin | `epays-io/epays_plugins_woocommerce` | 1.0.0 | On `release-1.0.0`, not published |
+| Odoo 18 addon | `epays-io/epays_plugins_odoo` | 18.0.1.0.12 | On `18.0`, the branch the Odoo Apps Store scans |
+| WooCommerce plugin | `epays-io/epays_plugins_woocommerce` | 1.0.2 | On `master`, not on WordPress.org |
 
 | Topic | Odoo (`payment_epays/`) | WooCommerce (`src/`) |
 |---|---|---|
@@ -64,13 +64,20 @@ follow this checklist where they differ from it.
 
 ### Known gaps in the existing integrations
 
-On 2026-11-23:
+On 2026-12-30. Two are still open, both in WooCommerce: the key, and the scheduler's time limit. The
+others are kept as lessons, each with an item in the section named:
 
 | Integration | Gap | Effect | Fixed in |
 |---|---|---|---|
-| Odoo 18.0.1.0.3 | The `Idempotency-Key` was built from the transaction reference, which returns after a rollback | After a payment request timed out, ePays refused every click on that order with 409 `IDEMPOTENCY_CONFLICT` for 24 hours. Seen on a live shop, reproduced end to end. Shops on 18.0.1.0.3 must upgrade | 18.0.1.0.4 (transaction id in the key); a random key in the next release |
-| WooCommerce 1.0.0 | The key is built from `home_url`, the order id and the attempt counter (section 3.5) | A site restored from a backup, or a copy keeping the live URL and keys, can repeat a key the original sent in the last 24 hours, and gets 409 on that click. Not seen on a live shop | Not yet: a random key in the next release |
-| Odoo 18.0.1.0.9, WooCommerce 1.0.0 | The orphan cleanup takes every pending payment with the order's reference (`udf2`) that no attempt of this shop holds (section 3.5) | Two shops on one API id with the same order number: each voids the other's pending payments. Seen in the end-to-end run of 2026-11-23. A live payment would be voided too, unless the customer is already at the bank. A neutralised Odoo copy is safe: its keys are cleared | Odoo 18.0.1.0.11, and the next WooCommerce release: the payment's `notifyUrl` must be the one the request sent |
+| Odoo 18.0.1.0.3 | The `Idempotency-Key` was built from the transaction reference, which returns after a rollback | After a payment request timed out, ePays refused every click on that order with 409 `IDEMPOTENCY_CONFLICT` for 24 hours. Seen on a live shop, reproduced end to end. Shops on 18.0.1.0.3 must upgrade | 18.0.1.0.4 (transaction id in the key), and 18.0.1.0.10 (random key) |
+| WooCommerce up to 1.0.2 | The key is built from `home_url`, the order id and the attempt counter (section 3.5) | A site restored from a backup, or a copy keeping the live URL and keys, can repeat a key the original sent in the last 24 hours, and gets 409 on that click. Seen on a rebuilt test shop that reused its address and order numbers, not on a live shop | **Not yet:** a random key in a later release |
+| Odoo up to 18.0.1.0.10, WooCommerce 1.0.0 | The orphan cleanup took every pending payment with the order's reference (`udf2`) that no attempt of this shop held (section 3.5) | Two shops on one API id with the same order number: each voided the other's pending payments. Seen in the end-to-end run of 2026-11-23. A payment a customer was about to make would have been voided too, unless they were already at the bank. A neutralised Odoo copy is safe: its keys are cleared | Odoo 18.0.1.0.11 and WooCommerce 1.0.1: the payment's `notifyUrl` must be the one the request sent. Two limits remain: on an ePays server before 2026-11-11, which does not report it, an orphan is left to expire; and two shops with the same address and keys cannot be told apart |
+| Odoo up to 18.0.1.0.11, WooCommerce 1.0.0 | The scheduler could leave the same payments out of every run (section 3.10). WooCommerce read only the newest 100 orders. Odoo read newest first until Odoo stopped the job, by default after 120 seconds, its worker's wait included, and then started over | In a shop with many open payments, or with a slow ePays, an older payment could wait to be confirmed, or to have its link voided. On Odoo the orphan cleanup and post-processing were left out too. Reproduced on an Odoo test server: with 80 open payments and an ePays that takes 1 second, the oldest 23 were never read in three runs. Not seen on a live shop | WooCommerce 1.0.1 and Odoo 18.0.1.0.12: oldest first, and a follow-up run goes on where the last one stopped |
+| WooCommerce up to 1.0.2 | A scheduler run stops at 100 orders of each list, but not at a time (section 3.10) | With a slow ePays the server can cut a run off: the rest of the batch waits for the next pass, and the later lists and the orphan cleanup are left out of that run, or of every run while ePays stays slow. Found by reading the code, not reproduced | **Not yet** |
+| WooCommerce 1.0.0 | An order converted by CURCY was offered ePays and then refused, as CURCY 2.2.25 records no rate on the order (section 3.14) | Customers paying in another currency through CURCY could not pay | 1.0.1: its current rate is used when the payment is created |
+| WooCommerce 1.0.0 | A request arriving while the plugin was deactivated could schedule its background job again (section 3.17) | A job left behind for a plugin that is off | 1.0.1 |
+| WooCommerce 1.0.0 | The settings page's button messages were not in Arabic: the translation file had a name WordPress does not look for (section 3.13) | English messages on an Arabic admin | 1.0.1 |
+| WooCommerce 1.0.0 | The readme stated an older WordPress as tested, so the marketplace's check failed once a new one was out (Part 4) | WordPress.org hides such a plugin from its search | 1.0.1 |
 
 ## Terms
 
@@ -513,6 +520,14 @@ The safety net: ePays gives up on a notification after three failed deliveries.
 - [x] Reads replaced attempts until their watch ends.
 - [x] Cleans up orphans of timed-out requests.
 - [x] One failing attempt does not stop the run.
+- [x] Every attempt gets its turn, however many there are and however slow ePays is. A run that stops at
+      a limit, of time or number, stores where it stopped, and a follow-up run goes on from there. It
+      reads the oldest first. The test: with more attempts than one run can read, all are read.
+      *`_cron_epays_poll`, since 18.0.1.0.12. On an Odoo server with 80 payments and an ePays that takes 1 second, four runs of 20 read them all.*
+- [x] The run stops by itself before the platform's own time limit for a job, and its other steps, such as
+      the orphan cleanup, get their turn in every run. Check what the platform counts: Odoo's limit
+      includes the time its worker waited for work. Test it on a real server, with a slow ePays.
+      *`const.CRON_MAX_TIME`: 40 seconds and the call in progress. Odoo allows 120 by default, but a worker's wait for work, up to 69, counts too.*
 
 ### 3.11 Acknowledgement (S16)
 
@@ -554,6 +569,9 @@ ePays's unacknowledged list is the merchant's to-do list.
 - [N/A] Multi-language plugins on the platform are handled, and their limits documented.
       *N/A: Odoo's languages are built in: there are no plugins.*
 - [x] The translation template is regenerated after any string change.
+- [x] Messages shown by scripts, on the settings page too, are translated: check them in an Arabic admin, as
+      the platform can expect their translation file under another name.
+      *The buttons are answered by Python, so their messages are in `ar.po`, which is complete.*
 - [ ] Translations are reviewed by a native Arabic speaker before release.
       *Open: Written by the developer. See `REMAINING.md`.*
 
@@ -565,6 +583,9 @@ ePays's unacknowledged list is the merchant's to-do list.
 - [x] No exchange rate means ePays is not offered. It never charges 1:1.
 - [x] The rate source is the platform's own, or its multi-currency plugins, each checked against its
       source code. A manual rate or an extension point covers the rest.
+- [x] When ePays is offered, the payment can be created: both use the same rate. A multi-currency plugin
+      that records no rate on the order is handled. Test a real order with each one, not only its code.
+      *`_epays_can_convert` decides both. A USD invoice was paid end to end, charged in BHD. Odoo has no multi-currency plugins.*
 
 ### 3.15 Gateway sync (S23)
 
@@ -588,12 +609,18 @@ ePays's unacknowledged list is the merchant's to-do list.
 - [x] Upgrades are repeatable, and only change values the plugin set itself.
 - [x] A release that installed shops must pick up bumps the version everywhere it is stated.
 - [x] Upgrading from the previous version keeps payments authenticating.
+- [x] The upgrade is tested from every released version, on a shop with data, in each way a merchant can
+      start it. Settings, keys and payments are kept, and the database ends up as on a fresh install.
+      *To 18.0.1.0.11 on 2026-12-29: from 18.0.1.0.3 to 18.0.1.0.10 on the command line, and from .3, .7 and .10 with Apps > Upgrade.*
 - [x] Uninstall removes settings, keys and scheduled jobs, and keeps orders and payment details: they
       are the shop's records.
+- [N/A] Deactivating stops the scheduled jobs, also when a request arrives at that moment.
+      *N/A: an Odoo module is not deactivated, and uninstalling it deletes its scheduled job.*
 - [x] A staging copy cannot take real money: keys cleared or a warning shown, as the platform allows. A
       server-specific value, like the IP address, is cleared too.
 - [x] Any new secret is added to that protection, with a test.
-- [x] Personal data sent to ePays is listed, and the platform's privacy tools are supported.
+- [x] Personal data sent to ePays is listed, the ordered items included, and the platform's privacy tools
+      are supported.
 - [x] Multi-company or multi-site platforms keep each tenant's credentials and records apart.
 
 ### 3.18 Out of scope
@@ -610,13 +637,17 @@ ePays's unacknowledged list is the merchant's to-do list.
 
 - [x] CI runs lint, static analysis and tests on every pull request.
 - [x] CI fails a run that executed 0 tests.
+- [x] CI ran on the commit that is released. A job that did not start, e.g. for a billing problem, is not a
+      pass: run the same jobs locally, and record it.
+      *All 4 jobs passed on 18.0.1.0.11 (`0005cf2`).*
 - [x] CI runs the platform's minimum supported versions and its current ones.
       *Odoo 18.0 is both.*
 - [x] CI covers each optional configuration, such as the module alone and with sales and accounting, or
       each storage mode.
 - [x] CI scans for secrets (gitleaks).
       *Clean locally over the whole history. The CI job has not run yet: it is not pushed.*
-- [ ] The marketplace's own check passes on the release package.
+- [ ] The marketplace's own check passes on the release package, on the day of the release: it can fail on
+      an unchanged package. WordPress.org's does when "Tested up to" is behind the current WordPress.
       *Open: The store scans the branch at release.*
 - [x] Tests mock the single HTTP entry point. No test calls a real ePays server.
 - [x] Rollback paths are tested with real rollbacks, and after-commit hooks are actually run: test
@@ -735,7 +766,8 @@ Each row needs a test named after the scenario, with this outcome. The test name
       scheduler on a quiet site, exchange rates.
       *`payment_epays/README.rst`.*
 - [ ] Plugin only: marketplace listing: external service disclosure, data sent, ePays's terms and
-      privacy URLs.
+      privacy URLs. WordPress.org also refuses a Plugin URI that is the same as the Author URI, and
+      wants its own account names as contributors.
       *Open: Written, but ePays has to confirm the terms and privacy URLs: see `REMAINING.md`.*
 - [x] Screenshots from a test shop, with no real keys, domains or customer data.
       *Checked by eye: placeholder IDs, masked keys, `shop.example.com`, a documentation IP, and a test contact.*
