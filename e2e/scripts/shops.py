@@ -144,7 +144,7 @@ def start_shop(key, addons, api):
     )
     # The sandbox is reached through the container's proxy, which can hold its answers.
     proxy = ['-e', 'HTTPS_PROXY=http://127.0.0.1:3128'] if api == 'sandbox' else []
-    run('docker', 'run', '-d', '--name', name, '--network', NETWORK, '-p', f'{shop["port"]}:8069',
+    run('docker', 'run', '-d', '--name', name, '--network', NETWORK, '-p', f'127.0.0.1:{shop["port"]}:8069',
         '-e', 'REQUESTS_CA_BUNDLE=/tmp/ca.pem', *proxy,
         # The filestore outlives the container, as the database does: without it a shop started
         # again on its database serves no assets.
