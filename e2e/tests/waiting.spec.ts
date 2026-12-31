@@ -14,9 +14,10 @@ test('S17 the return route reads ePays at most 5 times a minute, and never for a
   expect(reads()).toBe(6);
 
   const before = new Date().toISOString();
+  const route = `/payment/epays/return/${shop.api.mode}`;
   for (const url of [
-    '/payment/epays/return/localhost?paymentId=1%2F..%2F2', `/payment/epays/return/localhost?paymentId=${'9'.repeat(65)}`,
-    '/payment/epays/return/localhost', `/payment/epays/return/elsewhere?paymentId=${tx.provider_reference}`,
+    `${route}?paymentId=1%2F..%2F2`, `${route}?paymentId=${'9'.repeat(65)}`,
+    route, `/payment/epays/return/elsewhere?paymentId=${tx.provider_reference}`,
     `/payment/epays/return?paymentId=${tx.provider_reference}`,
   ]) expect((await fetch(baseURL + url, { redirect: 'manual' })).headers.get('location'), url).toContain('/payment/status');
   const calls = shop.callsSince(before);

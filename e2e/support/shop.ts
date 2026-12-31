@@ -273,7 +273,7 @@ export class Shop {
       AND provider_reference IS NOT NULL AND create_date > now() AT TIME ZONE 'UTC' - interval '20 days'`);
   }
 
-  returnURL(paymentId: string): string { return `${this.baseURL}/payment/epays/return/localhost?paymentId=${paymentId}`; }
+  returnURL(paymentId: string): string { return `${this.baseURL}/payment/epays/return/${this.api.mode}?paymentId=${paymentId}`; }
   /** ePays's server notification: no browser, no session. */
   async notify(paymentId: string): Promise<Response> {
     return fetch(this.returnURL(paymentId), { redirect: 'manual' });
