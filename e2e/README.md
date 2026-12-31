@@ -14,6 +14,7 @@ Every scenario of the parity table in `CLAUDE.md` (S1 to S30), each named in the
 | Test | Covers |
 |---|---|
 | `payment.spec.ts` | An approved card payment confirms the order. A declined card shows its reason on the payment step, and a retry on the same order voids the declined link and pays (S4) |
+| `benefit.spec.ts` | BENEFIT debit cards: approved, declined then retried (S4), and the separate Benefit option, cancelled on BENEFIT's page. BENEFIT confirms an approval by calling the ePays server, so approvals run on the sandbox only. Skipped if the merchant has no BENEFIT gateway |
 | `retry.spec.ts` | Pay again on the same order: S1, S2, S3, S5, S6, S24, S26 |
 | `late-charge.spec.ts` | Money ePays took late, twice or for another amount, and its acknowledgement: S7, S10 to S16, S25, S27, S29 |
 | `scheduler.spec.ts` | The scheduled check: S8, S9, S24, S30 |
@@ -21,7 +22,8 @@ Every scenario of the parity table in `CLAUDE.md` (S1 to S30), each named in the
 | `admin.spec.ts` | What ePays is sent, and the merchant's side: S19 to S23, S28 |
 | `timeout.spec.ts` | A payment request ePays answers too late: the next click reaches the ePays page and pays, and the scheduled check voids the payment ePays created for the first click. Also the live failure of 18.0.1.0.3, where every next click got 409 `IDEMPOTENCY_CONFLICT` |
 
-Tests tagged `@card` pay with MPGS test cards through 3-D Secure; the 18.0.1.0.3 test runs only in its
+Tests tagged `@card` pay with MPGS test cards through 3-D Secure; those tagged `@debit` with
+BENEFIT's test cards on its own page; the 18.0.1.0.3 test runs only in its
 own project.
 
 The other tests take no card. The payments, voids, pages and acknowledgements are the real API's, but

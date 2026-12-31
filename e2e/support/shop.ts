@@ -220,19 +220,21 @@ export class Shop {
       await this.page.locator('a[href*="/shop/confirm_order"], button:has-text("Confirm"), a:has-text("Confirm")').first().click();
       await this.page.waitForURL(/\/shop\/payment/);
     }
-    await expect(this.epaysRadio).toBeAttached();
+    await expect(this.option('epays')).toBeAttached();
   }
 
-  private get epaysRadio() {
-    return this.page.locator('input[name="o_payment_radio"][data-provider-code="epays"]').first();
+  /** An ePays option at checkout: `epays`, or a separate one such as `epays_benefit`. */
+  private option(code: string) {
+    return this.page.locator(`input[name="o_payment_radio"][data-provider-code="epays"][data-payment-method-code="${code}"]`);
   }
 
   /** Odoo's dialogs, except the one that holds the payment form on the page of an invoice. */
   private get dialogs() { return this.page.locator('.modal-dialog:visible:not(:has([name="o_payment_radio"]))'); }
 
   /** Click Pay with ePays: the browser reaches the ePays page, or Odoo shows an error. */
-  async clickPay(timeout = 60_000): Promise<PayOutcome> {
-    if (!(await this.epaysRadio.isChecked())) await this.epaysRadio.check({ force: true });
+  async clickPay(timeout = 60_000, method = 'epays'): Promise<PayOutcome> {
+    const option = this.option(method);
+    if (!(await option.isChecked())) await option.check({ force: true });
     await this.page.locator('button[name="o_payment_submit_button"]').click();
     const dialog = this.dialogs.first();
     const reached = await Promise.race([
@@ -332,6 +334,21 @@ export class Shop {
     if (button === 'Allow a New Payment') await confirm.click();
     expect((await (await answered).json()).error).toBeUndefined();
     await tab.close();
+  }
+
+  /** The merchant's gateways as ePays lists them, before the addon's sync picks and links them. */
+  async listedGateways(provider: number): Promise<Array<{ subscriptionId: string; gatewayClass: string; gatewayTemplate?: string; status?: string }>> {
+    const [model] = await this.rpc<number[]>('ir.model', 'search', [[['model', '=', 'payment.provider']]]);
+    const action = await this.rpc<number>('ir.actions.server', 'create', [{
+      name: 'e2e: list the gateways', model_id: model, state: 'code', code: `
+provider = env['payment.provider'].browse(${provider})
+action = {'gateways': provider._epays_fetch_gateways(provider.epays_mode, provider._epays_get_merchant_domain())}`,
+    }]);
+    try {
+      return (await this.rpc('ir.actions.server', 'run', [[action]])).gateways;
+    } finally {
+      await this.rpc('ir.actions.server', 'unlink', [[action]]);
+    }
   }
 
   /** Run the addon's scheduled check now, as Odoo would every 15 minutes. */
