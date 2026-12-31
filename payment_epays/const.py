@@ -117,7 +117,19 @@ EPAYS_METHOD_CODES = {PRIMARY_PAYMENT_METHOD_CODE, *INDIVIDUAL_PAYMENT_METHOD_CO
 # option and its brands.
 DEFAULT_PAYMENT_METHOD_CODES = {PRIMARY_PAYMENT_METHOD_CODE} | PRIMARY_PAYMENT_METHOD_BRAND_CODES
 
-# The default payment method of an ePays gateway, by ePays gateway type id.
+# The default payment method of an ePays gateway, by its template: the same name on every server.
+GATEWAY_TEMPLATE_PAYMENT_METHOD_CODES = {
+    'BENEFIT': 'epays_benefit',  # Benefit debit card.
+    'HOSTED_SESSION': 'epays_card',
+    'GOOGLE_PAY': 'epays_google_pay',
+    'APPLE_PAY': 'epays_apple_pay',
+    'TABBY': 'epays_tabby',
+    'BENEFIT_PAY': 'epays_benefit_pay',
+    'SAMSUNG_PAY': 'epays_samsung_pay',
+}
+
+# The same by gateway type id, for a gateway listed without a template. Each server numbered the
+# types added after the first ones itself: Samsung Pay is 8 on one and 9 on another.
 GATEWAY_TYPE_PAYMENT_METHOD_CODES = {
     1: 'epays_benefit',  # Benefit debit card.
     2: 'epays_card',
@@ -125,6 +137,7 @@ GATEWAY_TYPE_PAYMENT_METHOD_CODES = {
     4: 'epays_apple_pay',
     5: 'epays_tabby',
     6: 'epays_benefit_pay',
+    8: 'epays_samsung_pay',
     9: 'epays_samsung_pay',
 }
 
@@ -132,7 +145,9 @@ GATEWAY_TYPE_PAYMENT_METHOD_CODES = {
 GATEWAY_SYNC_MAX_PAGES = 10
 GATEWAY_SYNC_PAGE_SIZE = 100
 
-# ePays gateway types that are integrations rather than checkout payment methods (Zoho, Odoo).
+# ePays gateways that are integrations rather than checkout payment methods: by their class, or by
+# their type id if they are listed without one.
+NON_CHECKOUT_GATEWAY_CLASSES = {'zoho', 'odoo'}
 NON_CHECKOUT_GATEWAY_TYPES = {7, 8}
 
 # The status of an ePays gateway that can take payments.

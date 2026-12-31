@@ -1014,7 +1014,7 @@ class PaymentProvider(models.Model):
         methods_by_code = {
             method.code: method
             for method in self._epays_get_payment_methods(
-                const.GATEWAY_TYPE_PAYMENT_METHOD_CODES.values()
+                const.GATEWAY_TEMPLATE_PAYMENT_METHOD_CODES.values()
             )
         }
 
@@ -1024,18 +1024,15 @@ class PaymentProvider(models.Model):
             if not gateway_ref or gateway_ref in kept_rows.mapped('gateway_ref'):
                 continue
             details = epays_utils.read_gateway(gateway)
-            gateway_type_id = _to_int(details['type_id'])
-            if gateway_type_id in const.NON_CHECKOUT_GATEWAY_TYPES:
+            if not epays_utils.is_checkout_gateway(details):
                 continue  # An integration, not a checkout payment method.
             values = {
-                'gateway_type_id': gateway_type_id,
+                'gateway_type_id': details['type_id'],
                 'name': details['name'] or gateway_ref,
                 'gateway_class': details['class'],
                 'status': details['status'],
             }
-            default_method = methods_by_code.get(
-                const.GATEWAY_TYPE_PAYMENT_METHOD_CODES.get(gateway_type_id)
-            )
+            default_method = methods_by_code.get(epays_utils.get_gateway_method_code(details))
             row = rows_by_ref.get(gateway_ref)
             if row:
                 if not row.payment_method_id and default_method:
@@ -1117,11 +1114,3 @@ def _redact(text, secrets):
             for form in {secret, repr(secret)[1:-1]}:
                 text = text.replace(form, const.SECRET_MASK)
     return text
-
-
-def _to_int(value):
-    """ Return the value as an integer, or 0 if it is not one. ePays may send ids as strings. """
-    try:
-        return int(str(value).strip())
-    except (TypeError, ValueError):
-        return 0

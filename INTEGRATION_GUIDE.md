@@ -265,16 +265,19 @@ This button is the only place a detailed failure is shown. Customers only ever s
 Offer one generic **ePays** method by default, where the customer chooses on the ePays page. Single
 methods are optional and need a matching active gateway after a sync.
 
-| `gatewayTypeId` | Method | Billing countries |
-|---|---|---|
-| 1 | Benefit | BH |
-| 2 | Card | Any |
-| 3 | Google Pay | Any |
-| 4 | Apple Pay, only on browsers with `ApplePaySession` | Any |
-| 5 | Tabby | BH, SA, AE, KW |
-| 6 | BenefitPay | BH |
-| 7, 8 | Platform integrations: never offer at checkout | |
-| 9 | Samsung Pay | Any |
+| `gatewayTemplate` | `gatewayTypeId` | Method | Billing countries |
+|---|---|---|---|
+| `BENEFIT` | 1 | Benefit | BH |
+| `HOSTED_SESSION` | 2 | Card | Any |
+| `GOOGLE_PAY` | 3 | Google Pay | Any |
+| `APPLE_PAY` | 4 | Apple Pay, only on browsers with `ApplePaySession` | Any |
+| `TABBY` | 5 | Tabby | BH, SA, AE, KW |
+| `BENEFIT_PAY` | 6 | BenefitPay | BH |
+| `SAMSUNG_PAY` | 8 or 9 | Samsung Pay | Any |
+| None, class `Zoho` or `Odoo` | 7, 8 | Platform integrations: never offer at checkout | |
+
+Know a gateway by its `gatewayTemplate`: ePays numbers a type added later on each server itself. The id
+only counts for a gateway listed without a template.
 
 ---
 

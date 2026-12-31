@@ -150,8 +150,9 @@ early for other providers.
 - **Payment methods** (`data/payment_method_data.xml`, `models/payment_method.py`): one generic
   "ePays" method (customer picks on the ePays page, with brand icons) plus individual methods
   (card, Benefit, BenefitPay, Apple Pay, …) that send the gateway's v2 `subscriptionId` to open it
-  directly; these are only offered when a matching active synced gateway exists. Gateway type →
-  method code is `const.GATEWAY_TYPE_PAYMENT_METHOD_CODES`.
+  directly; these are only offered when a matching active synced gateway exists. Gateway
+  template → method code is `const.GATEWAY_TEMPLATE_PAYMENT_METHOD_CODES`: a gateway type id is not
+  the same on every server (Samsung Pay is 8 or 9), so it only counts without a template.
 - **Controllers** (`controllers/main.py`): the return route, and a `PaymentPostProcessing`
   override that sends failed/cancelled shop payments back to `/shop/payment?epays_failed=1`, where
   `static/src/js/payment_form.js` fetches the reason from `/payment/epays/failure`. The JS also hides

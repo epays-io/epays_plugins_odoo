@@ -46,7 +46,7 @@ follow this checklist where they differ from it.
 
 | Integration | Repository | Version | State on 2026-12-30 |
 |---|---|---|---|
-| Odoo 18 addon | `epays-io/epays_plugins_odoo` | 18.0.1.0.12 | On `18.0`, the branch the Odoo Apps Store scans |
+| Odoo 18 addon | `epays-io/epays_plugins_odoo` | 18.0.1.0.13 | On `18.0`, the branch the Odoo Apps Store scans |
 | WooCommerce plugin | `epays-io/epays_plugins_woocommerce` | 1.0.2 | On `master`, not on WordPress.org |
 
 | Topic | Odoo (`payment_epays/`) | WooCommerce (`src/`) |
@@ -64,7 +64,8 @@ follow this checklist where they differ from it.
 
 ### Known gaps in the existing integrations
 
-On 2026-12-30. None is open: they are kept as lessons, each with an item in the section named:
+On 2026-12-31. One is open, in WooCommerce: Samsung Pay. The others are kept as lessons, each with an
+item in the section named:
 
 | Integration | Gap | Effect | Fixed in |
 |---|---|---|---|
@@ -73,6 +74,7 @@ On 2026-12-30. None is open: they are kept as lessons, each with an item in the 
 | Odoo up to 18.0.1.0.10, WooCommerce 1.0.0 | The orphan cleanup took every pending payment with the order's reference (`udf2`) that no attempt of this shop held (section 3.5) | Two shops on one API id with the same order number: each voided the other's pending payments. Seen in the end-to-end run of 2026-11-23. A payment a customer was about to make would have been voided too, unless they were already at the bank. A neutralised Odoo copy is safe: its keys are cleared | Odoo 18.0.1.0.11 and WooCommerce 1.0.1: the payment's `notifyUrl` must be the one the request sent. Two limits remain: on an ePays server before 2026-11-11, which does not report it, an orphan is left to expire; and two shops with the same address and keys cannot be told apart |
 | Odoo up to 18.0.1.0.11, WooCommerce 1.0.0 | The scheduler could leave the same payments out of every run (section 3.10). WooCommerce read only the newest 100 orders. Odoo read newest first until Odoo stopped the job, by default after 120 seconds, its worker's wait included, and then started over | In a shop with many open payments, or with a slow ePays, an older payment could wait to be confirmed, or to have its link voided. On Odoo the orphan cleanup and post-processing were left out too. Reproduced on an Odoo test server: with 80 open payments and an ePays that takes 1 second, the oldest 23 were never read in three runs. Not seen on a live shop | WooCommerce 1.0.1 and Odoo 18.0.1.0.12: oldest first, and a follow-up run goes on where the last one stopped |
 | WooCommerce up to 1.0.1 | A scheduler run stopped at 100 orders of each list, but not at a time (section 3.10) | With a slow ePays the server could cut a run off: the later lists and the orphan cleanup were left out of that run, or of every run while ePays stayed slow. Reproduced on a WordPress test site whose runs are killed after 60 seconds: with 80 open payments and an ePays that takes 1 second, two runs read 59 and voided no orphan. Not seen on a live shop | 1.0.2: a run stops after about 20 seconds, shared between its lists |
+| Odoo up to 18.0.1.0.12, WooCommerce up to 1.0.2 | The sync knew Samsung Pay by gateway type 9 and took 8 for an integration (section 3.15). ePays numbered that type on each server itself: it is 8 on the sandbox | The sync drops Samsung Pay on such a server, so its separate option never appears at checkout. The ePays page still offers it. Seen in the sandbox's gateway list on 2026-12-31, not on a live shop | Odoo 18.0.1.0.13: by `gatewayTemplate`. WooCommerce: **not yet** |
 | WooCommerce 1.0.0 | An order converted by CURCY was offered ePays and then refused, as CURCY 2.2.25 records no rate on the order (section 3.14) | Customers paying in another currency through CURCY could not pay | 1.0.1: its current rate is used when the payment is created |
 | WooCommerce 1.0.0 | A request arriving while the plugin was deactivated could schedule its background job again (section 3.17) | A job left behind for a plugin that is off | 1.0.1 |
 | WooCommerce 1.0.0 | The settings page's button messages were not in Arabic: the translation file had a name WordPress does not look for (section 3.13) | English messages on an Arabic admin | 1.0.1 |
@@ -198,16 +200,19 @@ else leaves the document untouched.**
 
 ### Payment methods
 
-| Gateway type | Method code | Billing countries |
-|---|---|---|
-| 1 | `epays_benefit` | BH |
-| 2 | `epays_card` | Any |
-| 3 | `epays_google_pay` | Any |
-| 4 | `epays_apple_pay` | Any |
-| 5 | `epays_tabby` | BH, SA, AE, KW |
-| 6 | `epays_benefit_pay` | BH |
-| 7, 8 | Platform integrations: never offered at checkout | |
-| 9 | `epays_samsung_pay` | Any |
+| `gatewayTemplate` | Type id | Method code | Billing countries |
+|---|---|---|---|
+| `BENEFIT` | 1 | `epays_benefit` | BH |
+| `HOSTED_SESSION` | 2 | `epays_card` | Any |
+| `GOOGLE_PAY` | 3 | `epays_google_pay` | Any |
+| `APPLE_PAY` | 4 | `epays_apple_pay` | Any |
+| `TABBY` | 5 | `epays_tabby` | BH, SA, AE, KW |
+| `BENEFIT_PAY` | 6 | `epays_benefit_pay` | BH |
+| `SAMSUNG_PAY` | 8 or 9 | `epays_samsung_pay` | Any |
+| None, class `Zoho` or `Odoo` | 7, 8 | Platform integrations: never offered at checkout | |
+
+Know a gateway by its `gatewayTemplate`: ePays numbers a type added later on each server itself. The id
+only counts for a gateway listed without a template.
 
 The generic method is `epays`, where the customer chooses on the ePays page. A gateway can take
 payments only with status `active`.
@@ -591,7 +596,11 @@ ePays's unacknowledged list is the merchant's to-do list.
 - [x] *Sync from ePays* follows `nextCursor`, up to 10 pages of 100.
 - [x] Removing stale rows happens only after every page is read.
 - [x] A failed sync keeps what was there.
-- [x] Types 7 and 8 and inactive gateways are never offered.
+- [x] Integrations (class Zoho or Odoo) and inactive gateways are never offered.
+- [x] A gateway is known by its `gatewayTemplate`, e.g. `SAMSUNG_PAY`, not by its type id: ePays numbers a type
+      added later on each server itself. The id only counts for a gateway listed without a template.
+      *`epays_utils.get_gateway_method_code`, since 18.0.1.0.13:
+      `test_sync_gateways_links_samsung_pay_whatever_its_type_id`.*
 
 ### 3.16 Merchant tools
 

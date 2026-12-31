@@ -113,20 +113,54 @@ def read_payment_list(data):
         if isinstance(payments, list) else []
 
 
+def to_int(value):
+    """ Return the value as an integer, or 0 if it is not one. ePays may send ids as strings. """
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return 0
+
+
 def read_gateway(gateway):
     """ Return the fields of a gateway of `GET /api/v2/gateways` under the addon's own names.
 
     :param dict gateway: A gateway of the response.
-    :return: The fields, as trimmed strings, except `type_id`, which ePays may send as a number.
+    :return: The fields, as trimmed strings, except `type_id`: a number, 0 if there is none.
     :rtype: dict
     """
     return {
         'ref': str(get_first(gateway, 'subscriptionId', 'merchantGateway') or '').strip(),
-        'type_id': get_first(gateway, 'gatewayTypeId', 'gatewayId'),
+        'type_id': to_int(get_first(gateway, 'gatewayTypeId', 'gatewayId')),
         'name': str(gateway.get('gatewayName') or '').strip(),
         'class': str(gateway.get('gatewayClass') or '').strip(),
+        'template': str(gateway.get('gatewayTemplate') or '').strip(),
         'status': str(gateway.get('status') or '').strip(),
     }
+
+
+def is_checkout_gateway(gateway):
+    """ Return whether a gateway takes payments at checkout, unlike an integration (Zoho, Odoo).
+
+    :param dict gateway: The fields of the gateway, from `read_gateway`.
+    :rtype: bool
+    """
+    if gateway['class']:
+        return gateway['class'].lower() not in const.NON_CHECKOUT_GATEWAY_CLASSES
+    if gateway['template']:
+        return True  # Integrations have none.
+    return gateway['type_id'] not in const.NON_CHECKOUT_GATEWAY_TYPES
+
+
+def get_gateway_method_code(gateway):
+    """ Return the code of the payment method that opens a gateway directly.
+
+    :param dict gateway: The fields of the gateway, from `read_gateway`.
+    :return: The code, or `None` for a gateway this version does not know.
+    :rtype: str|None
+    """
+    if gateway['template']:
+        return const.GATEWAY_TEMPLATE_PAYMENT_METHOD_CODES.get(gateway['template'].upper())
+    return const.GATEWAY_TYPE_PAYMENT_METHOD_CODES.get(gateway['type_id'])
 
 
 def read_gateway_page(data):
