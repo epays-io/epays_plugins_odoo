@@ -2883,6 +2883,44 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         self.assertFalse(rows['11112222'].is_active)
         self.assertEqual(action['params']['type'], 'success')
 
+    def test_sync_gateways_links_samsung_pay_whatever_its_type_id(self):
+        """ Each server numbered Samsung Pay itself: 8 on the sandbox, where the sync took it for an
+        integration and dropped it. """
+        samsung_pay = {'gatewayName': "Samsung Pay", 'gatewayClass': 'MPGS', 'status': 'active'}
+        for type_id, template in [
+            (8, 'SAMSUNG_PAY'), (9, 'SAMSUNG_PAY'), (12, 'SAMSUNG_PAY'), (8, 'samsung_pay'),
+            (8, None), (9, ''),  # Listed without a template: by its class and type.
+        ]:
+            with self.subTest(type_id=type_id, template=template):
+                self._sync([])
+                _calls, action = self._sync([{
+                    **samsung_pay, 'subscriptionId': '41940457', 'gatewayTypeId': type_id,
+                    'gatewayTemplate': template,
+                }])
+                row = self._gateways('sandbox')
+                self.assertEqual(row.gateway_ref, '41940457')
+                self.assertEqual(row.payment_method_id, self.samsung_pay_method)
+                self.assertIn('1 linked', action['params']['message'])
+                self.assertEqual(
+                    self._initiated_gateway_id(self.samsung_pay_method), '41940457',
+                    "The Samsung Pay option opens its gateway.",
+                )
+
+    def test_sync_gateways_tells_integrations_by_their_class(self):
+        """ An integration is skipped under any type id, and a gateway with a template this version
+        does not know is listed without a payment method, never linked by its type id. """
+        self._sync([
+            {'subscriptionId': '1', 'gatewayTypeId': 7, 'gatewayName': "Zoho Integration",
+             'gatewayClass': 'Zoho', 'gatewayTemplate': '', 'status': 'active'},
+            {'subscriptionId': '2', 'gatewayTypeId': 9, 'gatewayName': "Odoo Integration",
+             'gatewayClass': 'Odoo', 'gatewayTemplate': None, 'status': 'active'},
+            {'subscriptionId': '3', 'gatewayTypeId': 9, 'gatewayName': "Something new",
+             'gatewayClass': 'MPGS', 'gatewayTemplate': 'NEW_PAY', 'status': 'active'},
+        ])
+        row = self._gateways('sandbox')
+        self.assertEqual(row.gateway_ref, '3')
+        self.assertFalse(row.payment_method_id)
+
     @mute_logger('odoo.addons.payment_epays.models.payment_provider')
     def test_sync_gateways_keeps_the_rows_when_it_cannot_read_the_list(self):
         """ A list in names this version does not know would otherwise drop every row, and with

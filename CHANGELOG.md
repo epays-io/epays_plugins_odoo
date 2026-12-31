@@ -2,6 +2,15 @@
 
 Each version is for Odoo 18.0. Update notes are in [README.md](README.md#version-history).
 
+## 18.0.1.0.13
+
+- *Sync from ePays* finds Samsung Pay on every ePays server. Each server numbered this gateway type
+  itself: 9 on one, 8 on another, such as the sandbox. The addon took 8 for an integration and skipped
+  it, so the separate Samsung Pay option never appeared at checkout; the ePays page still offered it.
+  Gateways are now told by the template ePays lists (`SAMSUNG_PAY`), and integrations by their class
+  (Zoho, Odoo). The type number only counts for a gateway listed without them. Click *Sync from
+  ePays* once after the update.
+
 ## 18.0.1.0.12
 
 - The scheduled check reads every open payment, also in a shop with more than one run can read. Odoo
