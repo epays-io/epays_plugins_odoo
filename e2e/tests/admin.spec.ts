@@ -98,6 +98,29 @@ test('S21 the master key: encrypted, never sent to the browser, refused over pla
   expect(await warnings(shop, id)).not.toContain('can no longer be read');
 });
 
+test('S22 a master key written to the database in clear is reported, and the scheduled check encrypts it', async ({ shop }) => {
+  const id = await providerId(shop);
+  // The production pair: this shop's mode does not send it, so no payment depends on it meanwhile.
+  const stored = shop.sql(`SELECT epays_master_key FROM payment_provider WHERE id = ${id}`);
+  const read = () => shop.sql(`SELECT epays_master_key FROM payment_provider WHERE id = ${id}`);
+  try {
+    expect(await warnings(shop, id)).not.toContain('stored without encryption');
+    shop.sql(`UPDATE payment_provider SET epays_master_key = 'e2e-clear-key' WHERE id = ${id}`);
+    expect(await warnings(shop, id)).toContain('A master key is stored without encryption');
+
+    const since = shop.now();
+    await shop.runScheduledCheck();
+    expect(read().startsWith('epays1:'), 'encrypted in place').toBe(true);
+    expect(read()).not.toContain('e2e-clear-key');
+    const log = shop.logSince(since);
+    expect(log).toContain(`epays_master_key of provider ${id} was stored without encryption`);
+    expect(log).not.toContain('e2e-clear-key');
+    expect(await warnings(shop, id)).not.toContain('stored without encryption');
+  } finally {
+    shop.sql(`UPDATE payment_provider SET epays_master_key = ${stored ? `'${stored}'` : 'NULL'} WHERE id = ${id}`);
+  }
+});
+
 test('S22 the provider warns about test payments shown to customers and about its exchange rate', async ({ shop, page }) => {
   const id = await providerId(shop);
   const [{ company_id: [companyId] }] = await shop.rpc('payment.provider', 'read', [[id], ['company_id']]);
