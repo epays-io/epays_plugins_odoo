@@ -404,11 +404,15 @@ class PaymentTransaction(models.Model):
 
         provider = self.provider_id
         # An already open checkout page can still create a transaction after the provider was
-        # disabled.
-        if provider.state not in ('test', 'enabled'):
+        # disabled. One enabled before the merchant domain was required is not offered either.
+        if provider.state not in ('test', 'enabled') or not provider._epays_get_merchant_domain():
             raise ValidationError(self._epays_compose_customer_message('unavailable'))
 
         self._epays_count_start()
+        # The shop's budget is asked once, before any call: a start that was let in is not cut
+        # off, as it could then have voided the old payment without creating the new one.
+        if not self.env['payment.epays.call.count']._epays_has_budget():
+            raise ValidationError(self._epays_compose_customer_message('shop_busy'))
         self._epays_lock_documents()
         environment = provider._epays_get_environment()
         gateway_id = self._epays_get_gateway_id(environment)
@@ -1125,6 +1129,9 @@ class PaymentTransaction(models.Model):
                 "quoting the reference %s.", self.reference,
             ),
             'unavailable': "ePays: " + _("This payment method is no longer available."),
+            'shop_busy': "ePays: " + _(
+                "Too many payments are being made right now. Please try again in a minute."
+            ),
             'already_paid': "ePays: " + _("This order has already been paid."),
             'still_confirming': "ePays: " + _(
                 "Your previous payment for this order is still being confirmed. If you completed "
@@ -1358,6 +1365,8 @@ class PaymentTransaction(models.Model):
         """
         self.ensure_one()
         self.provider_id._epays_check_admin_access()
+        caller = {const.CALLER_CONTEXT_KEY: 'merchant'}
+        self = self.with_context(**caller)  # noqa: PLW0642 - as Odoo sets a context.
         replaced_txs = self._epays_get_document_transactions().filtered(
             lambda t: t.provider_code == 'epays' and t.state == 'cancel'
             and t._epays_owns_payment()
@@ -1551,7 +1560,8 @@ class PaymentTransaction(models.Model):
     def _epays_may_read_payment(self):
         """ Return whether the public routes may read this transaction's payment now.
 
-        Their id could otherwise keep Odoo's workers and ePays's rate limit busy.
+        Their id could otherwise keep Odoo's workers and ePays's rate limit busy. The shop's call
+        budget (S32) is asked too, after this payment's own limit, which costs no query.
 
         Note: self.ensure_one()
 
@@ -1559,7 +1569,10 @@ class PaymentTransaction(models.Model):
         :rtype: bool
         """
         self.ensure_one()
-        return len(self._epays_get_recent_reads()) < const.FETCH_LIMIT
+        return (
+            len(self._epays_get_recent_reads()) < const.FETCH_LIMIT
+            and self.env['payment.epays.call.count']._epays_has_budget()
+        )
 
     def _epays_count_read(self):
         """ Count a read of this transaction's payment, before it starts.
@@ -2186,8 +2199,14 @@ class PaymentTransaction(models.Model):
         Each of the three steps has its own time, so that a long list of payments, or a slow ePays,
         does not keep the others from running (see `const.CRON_MAX_TIME`).
 
+        Its requests to ePays count towards the scheduled check's share of the shop's call budget
+        (S32): when that is used up, the payments not read yet wait for the next run.
+
         :return: None
         """
+        caller = {const.CALLER_CONTEXT_KEY: 'scheduler'}
+        self = self.with_context(**caller)  # noqa: PLW0642 - as Odoo sets a context.
+        self.env['payment.epays.call.count']._epays_forget_old_minutes()
         self._cron_epays_poll()
         self.env['payment.epays.unanswered.request']._cron_void_orphan_payments(
             self._epays_get_cron_deadline(const.CRON_STEP_SHARE)
@@ -2215,12 +2234,16 @@ class PaymentTransaction(models.Model):
     def _cron_epays_poll(self):
         """ Poll ePays for the transactions whose result is still unknown, oldest first.
 
-        When the time is over, the position is stored and a follow-up run goes on from there: were
-        each run to start over, the same transactions would be left out every time.
+        When the time is over, or the scheduled check's share of the shop's call budget is used
+        up, the position is stored and a follow-up run goes on from there: were each run to start
+        over, the same transactions would be left out every time.
 
         :return: None
         """
         deadline = self._epays_get_cron_deadline(const.CRON_POLL_SHARE)
+        CallCount = self.env['payment.epays.call.count']
+        if not CallCount._epays_has_budget():  # A run just before this one used it up.
+            return
         ICP = self.env['ir.config_parameter'].sudo()
         stored_position = ICP.get_param(const.CRON_POSITION_PARAM) or ''
         position = int(stored_position) if stored_position.isdecimal() else 0
@@ -2263,7 +2286,8 @@ class PaymentTransaction(models.Model):
                     reference,
                 )
                 self.env.cr.rollback()
-            if index < len(txs_to_poll) and time.monotonic() >= deadline:
+            is_last = index == len(txs_to_poll)
+            if not is_last and (time.monotonic() >= deadline or not CallCount._epays_has_budget()):
                 _logger.info(
                     "checked %s ePays payments; the next run checks the other %s",
                     index, len(txs_to_poll) - index,

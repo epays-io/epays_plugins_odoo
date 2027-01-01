@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 18.0-20261112\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 13:30+0000\n"
-"PO-Revision-Date: 2027-01-01 13:30+0000\n"
+"POT-Creation-Date: 2027-01-01 15:57+0000\n"
+"PO-Revision-Date: 2027-01-01 15:57+0000\n"
 "Last-Translator: \n"
 "Language-Team: \n"
 "MIME-Version: 1.0\n"
@@ -169,6 +169,16 @@ msgid "BenefitPay"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__caller
+msgid "Caller"
+msgstr ""
+
+#. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__calls
+msgid "Calls"
+msgstr ""
+
+#. module: payment_epays
 #: model:payment.method,name:payment_epays.payment_method_epays_card
 msgid "Card"
 msgstr ""
@@ -217,12 +227,14 @@ msgid "Created At"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__create_uid
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__create_uid
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__create_uid
 msgid "Created by"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__create_date
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__create_date
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__create_date
 msgid "Created on"
@@ -239,6 +251,12 @@ msgid "Customer's language"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields.selection,name:payment_epays.selection__payment_epays_call_count__caller__customer
+msgid "Customers"
+msgstr ""
+
+#. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__display_name
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__display_name
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__display_name
 msgid "Display Name"
@@ -329,6 +347,7 @@ msgid "How long the customer has to complete the payment on the ePays page."
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__id
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__id
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__id
 msgid "ID"
@@ -351,20 +370,17 @@ msgid "Invoices Sent (udf3)"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__write_uid
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__write_uid
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__write_uid
 msgid "Last Updated by"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__write_date
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__write_date
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__write_date
 msgid "Last Updated on"
-msgstr ""
-
-#. module: payment_epays
-#: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
-msgid "Leave empty to use the website domain"
 msgstr ""
 
 #. module: payment_epays
@@ -389,6 +405,11 @@ msgid "Mastercard"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields.selection,name:payment_epays.selection__payment_epays_call_count__caller__merchant
+msgid "Merchant"
+msgstr ""
+
+#. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__merchant_domain
 #: model:ir.model.fields,field_description:payment_epays.field_payment_provider__epays_merchant_domain
 msgid "Merchant Domain"
@@ -397,6 +418,11 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_review_needed
 msgid "Merchant Review Needed"
+msgstr ""
+
+#. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__minute
+msgid "Minute"
 msgstr ""
 
 #. module: payment_epays
@@ -590,6 +616,11 @@ msgid ""
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields.selection,name:payment_epays.selection__payment_epays_call_count__caller__scheduler
+msgid "Scheduled check"
+msgstr ""
+
+#. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_provider__epays_send_customer_details
 msgid "Send Customer Details"
 msgstr ""
@@ -597,6 +628,14 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_send_customer_details
 msgid "Send the customer's name, email, phone and address to ePays."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"Set the Merchant Domain before enabling ePays: it is the domain registered "
+"on your ePays licence."
 msgstr ""
 
 #. module: payment_epays
@@ -674,8 +713,14 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_merchant_domain
 msgid ""
-"The domain registered on the ePays licence. Leave empty to use the domain of"
-" the website at payment time."
+"The domain registered on the ePays licence, e.g. shop.example.com. It is "
+"required: ePays checks it on every request, and customers are returned to "
+"this domain, one of its sub-domains or an address configured in Odoo only."
+msgstr ""
+
+#. module: payment_epays
+#: model:ir.model.constraint,message:payment_epays.constraint_payment_epays_call_count_minute_caller_unique
+msgid "The ePays calls of a minute are counted once by kind of caller."
 msgstr ""
 
 #. module: payment_epays
@@ -893,6 +938,13 @@ msgstr ""
 #. module: payment_epays
 #. odoo-python
 #: code:addons/payment_epays/models/payment_transaction.py:0
+msgid ""
+"Too many payments are being made right now. Please try again in a minute."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_transaction.py:0
 msgid "Too many payments were started for this order. Please try again later."
 msgstr ""
 
@@ -1040,6 +1092,11 @@ msgid "ePays"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model,name:payment_epays.model_payment_epays_call_count
+msgid "ePays Calls of a Minute"
+msgstr ""
+
+#. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_environment
 msgid "ePays Environment"
 msgstr ""
@@ -1174,6 +1231,20 @@ msgstr ""
 
 #. module: payment_epays
 #. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid "ePays is not offered to customers: %(reason)s"
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"ePays is not offered to customers: the Merchant Domain is not set. Enter the"
+" domain registered on your ePays licence."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
 #: code:addons/payment_epays/models/payment_transaction.py:0
 msgid "ePays payment details for transaction %s"
 msgstr ""
@@ -1226,6 +1297,11 @@ msgid "ePays: review transaction %s"
 msgstr ""
 
 #. module: payment_epays
+#: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
+msgid "shop.example.com"
+msgstr ""
+
+#. module: payment_epays
 #. odoo-python
 #: code:addons/payment_epays/models/payment_provider.py:0
 msgid "the API ID and the API master key are required."
@@ -1241,6 +1317,18 @@ msgstr ""
 #. odoo-python
 #: code:addons/payment_epays/models/payment_provider.py:0
 msgid "the API credentials are missing or cannot be read"
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid "the Merchant Domain is not set"
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid "the Merchant Domain is required."
 msgstr ""
 
 #. module: payment_epays

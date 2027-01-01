@@ -68,6 +68,13 @@ CREDENTIAL_FIELDS = (
     'epays_api_id', 'epays_master_key', 'epays_sandbox_api_id', 'epays_sandbox_master_key',
 )
 SECRET_FIELDS = ('epays_master_key', 'epays_sandbox_master_key')
+# The API ID and master key of each mode: Sandbox and Localhost share the sandbox pair, and the
+# production pair is sent to the production server only.
+CREDENTIAL_FIELDS_BY_ENVIRONMENT = {
+    'production': ('epays_api_id', 'epays_master_key'),
+    'sandbox': ('epays_sandbox_api_id', 'epays_sandbox_master_key'),
+    'localhost': ('epays_sandbox_api_id', 'epays_sandbox_master_key'),
+}
 SECRET_MASK = '********'
 # What starts a master key encrypted at rest, as in the WooCommerce plugin. The `odoo.conf` option
 # and the environment variable holding the encryption key; without either, `database.secret`, which
@@ -241,6 +248,22 @@ START_LIMIT_WINDOW = 60
 # calls one click costs. With this many on the documents, no new payment is created: the customer
 # waits for their links to expire.
 OPEN_ATTEMPT_LIMIT = 10
+# The shop-wide budget (S32). The limits above are per payment or per order, and kept by each Odoo
+# process: many carts, or many workers, could still use up the calls ePays allows the shop, and
+# calls it refuses are what locks a licence. Every request to ePays is counted per clock minute in
+# one table that all workers read, by kind of caller. Customers' requests (a payment start, the
+# return route, the waiting page) and the scheduled check each stop at their own share, so that
+# neither keeps the other from ePays; together they stay under the 300 a minute of an ePays
+# server's default limit, with room for the merchant's own actions, which are counted and never
+# refused. The WooCommerce plugin has the same shares.
+CALLERS = [('customer', "Customers"), ('scheduler', "Scheduled check"), ('merchant', "Merchant")]
+CALLER_CONTEXT_KEY = 'epays_caller'
+CALL_BUDGET_WINDOW = 60
+CALL_BUDGETS = {'customer': 150, 'scheduler': 90}
+# Two workers counting in the same instant: the second tries again, this many times in all.
+CALL_COUNT_ATTEMPTS = 5
+# The counts of older minutes are deleted by the scheduled check.
+CALL_COUNT_KEPT_MINUTES = 60
 # What ePays accepts as a payment id: anything else in a public request is not one of its payments.
 PAYMENT_ID_PATTERN = r'^[A-Za-z0-9_-]{1,64}$'
 # A payment request ePays answered too late may still have created the payment: the scheduled check

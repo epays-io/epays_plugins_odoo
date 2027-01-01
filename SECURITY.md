@@ -21,9 +21,8 @@ to reproduce, and the impact. Do not open a public issue. We answer within five 
   - are never replaced by another key: one that can no longer be read warns the administrator, and
     ePays is not offered until it is entered again;
   - go to their own server only: the production key to production, and Sandbox and Localhost mode
-    use the sandbox pair alone. One exception, with a warning on the provider form: the update to
-    18.0.1.0.14 copied the production pair into the sandbox fields of a provider that was using it
-    in those modes, until the merchant replaces it;
+    use the sandbox pair alone. Without it ePays is not offered in those modes, and the provider
+    form says why; nothing copies the production pair there;
   - are never sent half: without both credentials of the mode, no request leaves;
   - are not saved on a server that has no encryption key at all;
   - can only be changed by Settings administrators, and are refused over plain HTTP outside Localhost
@@ -41,6 +40,10 @@ to reproduce, and the impact. Do not open a public issue. We answer within five 
     process;
   - start at most five payments a minute per order or invoice, in each Odoo process, and create no
     new payment while ten replaced ones can still be paid, as each retry reads them all;
+  - share one budget with all the shop's customers: every request to ePays is counted per minute
+    in a table all workers read, and customers' requests stop at 150 a minute. A payment start is
+    then refused before any call, and a read is left to the scheduled check, which has its own 90
+    a minute. The administrator's actions are counted and never refused;
   - log nothing from the request before it is checked;
   - expose nothing outside the customer's own session.
 - **The payment page URL** is a bearer link, so it is kept to system administrators and out of the
@@ -49,8 +52,9 @@ to reproduce, and the impact. Do not open a public issue. We answer within five 
   or user name.
 - **The return address sent to ePays** follows the request's host only when that is the merchant
   domain, one of its sub-domains, that domain without `www.`, or an address set in Odoo
-  (`web.base.url`, a website's domain). Another host gets the configured address. Without a Merchant
-  Domain the domain sent is the request's host, and ePays's licence check is the only one: set it.
+  (`web.base.url`, a website's domain). Another host gets the configured address. The Merchant
+  Domain is required: a provider cannot be enabled without it, and one without it is not offered
+  and sends nothing to ePays.
 - **Companies are kept apart**: providers, gateways and unanswered payment requests follow the
   company of their provider.
 - **ePays data** (gateway names, decline reasons, gateway responses) is escaped wherever it is shown.
@@ -70,12 +74,12 @@ to reproduce, and the impact. Do not open a public issue. We answer within five 
   read the keys, as with any addon. Keep administrator accounts to the people who need them.
 - **Debug log levels.** With `--log-level=debug_rpc` or `debug_rpc_answer`, Odoo itself logs the values
   an administrator saves, including a new master key. Keep the log at INFO or above in production.
-- **The limits are per process and per payment or order, not per shop.** Several workers can each
-  make five reads a minute of one payment, and each start five payments a minute for one order. A
-  new cart is a new order with its own count, and a visitor with many unfinished payments can have
-  each read five times a minute: together they can reach what ePays allows the shop in a minute,
-  and other customers then read a connection error. No money is at risk. Limit requests per visitor
-  at the proxy.
+- **The call budget protects ePays and the licence, not the shop's availability.** The limits per
+  payment and per order are kept by each Odoo process, and the shop's budget of 150 customer calls
+  a minute is shared by all its customers: a visitor with many carts can use it up, and other
+  customers are then asked to try again in a minute. The scheduled check and the administrator are
+  not affected, so payments already made are still confirmed. No money is at risk. Limit requests
+  per visitor at the proxy.
 - **A void is best effort.** A customer can keep paying while a page is open, and ePays can complete a
   payment that was voided. The addon keeps those payments, acts on what ePays reports, and a customer
   whose payment ePays shows as with the bank waits for the answer instead of paying again. A payment

@@ -9,10 +9,9 @@ verified payment, and no way to read a master key.
 
 - The production API ID and master key are sent to the production server only. Sandbox and Localhost
   mode sent them to their own server when the sandbox pair was incomplete. Those modes now require
-  the sandbox pair, and *Test connection* says so. The update copies the production pair into the
-  sandbox fields of a provider that was working this way, so it keeps working. Until you replace it
-  with a sandbox pair from ePays, that provider still sends the production key to the server of its
-  mode: its form says so.
+  the sandbox pair, and *Test connection* says so. Nothing is copied by the update: a provider in
+  one of those modes without its sandbox pair is not offered to customers until you enter the pair
+  from ePays, and its form says why.
 - A payment made on the sandbox or a local server no longer pays an order once the provider's mode
   is Production. A payment keeps the server it was created on, so a link made before the switch
   could still be completed with a test card. It is now refused like a payment that does not match:
@@ -34,8 +33,20 @@ verified payment, and no way to read a master key.
   a request naming another host made ePays send that customer's notification there. The request's
   address is now used only when its host is the merchant domain, one of its sub-domains, that domain
   without its `www.`, or an address set in Odoo (`web.base.url`, a website's domain). Otherwise the
-  configured address is used, and a warning is logged. Without a Merchant Domain the domain sent is
-  still the request's, and only ePays's licence check refuses another one: set it.
+  configured address is used, and a warning is logged.
+- The Merchant Domain is required. Without one, the domain sent to ePays and the return address
+  were the host of each request, and only ePays's licence check refused another one. A provider
+  cannot be enabled without it. One already in use without it gets, on update, the domain of its
+  last payment that ePays accepted: check it against your licence. If it took no payment yet, it is
+  not offered to customers until you set the domain, and its form says so.
+- The shop has one budget of calls to ePays (S32). The limits per payment and per order are kept
+  by each Odoo worker alone, so many carts, or many workers, could still use up what ePays allows
+  the shop in a minute. Every request to ePays is now counted per minute in one table that all
+  workers read. Customers' requests stop at 150 a minute: starting a payment reads "Too many
+  payments are being made right now. Please try again in a minute.", and a read on the return from
+  ePays or on the waiting page is left to the scheduled check. The scheduled check stops at 90 a
+  minute and goes on at its next run. Your own actions (*Check ePays Status*, *Test connection*,
+  *Sync from ePays*) are counted and never refused.
 - A payment page address that a browser reads differently from Odoo is refused: a backslash, a space
   or a control character, or a user name before the host. `https://other.example\@api.epays.io/`
   passed the check of the host, and a browser opens `other.example`. Only ePays could send one.

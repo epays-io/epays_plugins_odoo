@@ -1,6 +1,6 @@
 # ePays integration checklist: Odoo
 
-`payment_epays` 18.0.1.0.8, filled in on 2026-11-06. This is the filled copy of [PLUGIN_CHECKLIST.md](PLUGIN_CHECKLIST.md), which stays the blank template. A box is ticked only for what was verified. End to end ran alone on tag `18.0.1.0.8` (`a982653`): 102 checks, no failure. The sandbox ran on `6c715d0`, with the same addon code. The real card payment is open because it has not run. A security review of 18.0.1.0.13 on 2027-01-01 found nine gaps, listed under *Known gaps*. 18.0.1.0.14 fixes them: their items in Part 3 and Part 4 are ticked, each with its test. A second review of that version the same day found more, recorded there too, with what stays open. Those were verified by the unit tests (317 with sales and accounting, 267 with the module alone) and by an upgrade from 18.0.1.0.13, not end to end.
+`payment_epays` 18.0.1.0.8, filled in on 2026-11-06. This is the filled copy of [PLUGIN_CHECKLIST.md](PLUGIN_CHECKLIST.md), which stays the blank template. A box is ticked only for what was verified. End to end ran alone on tag `18.0.1.0.8` (`a982653`): 102 checks, no failure. The sandbox ran on `6c715d0`, with the same addon code. The real card payment is open because it has not run. A security review of 18.0.1.0.13 on 2027-01-01 found nine gaps, listed under *Known gaps*. 18.0.1.0.14 fixes them: their items in Part 3 and Part 4 are ticked, each with its test. A second review of that version the same day found more, recorded there too. The decisions taken that day on what both left open are in 18.0.1.0.14 as well: a required Merchant Domain, one budget of ePays calls per shop (S32), and no production pair copied by the update. All of it was verified by the unit tests (329 with sales and accounting, 279 with the module alone), by an upgrade from 18.0.1.0.13, and end to end on a local ePays API without the BENEFIT debit cards, whose gateway the test merchant did not have that day.
 
 What every ePays integration must meet before it goes live, whether it is a plugin for a shop platform
 or a custom integration for one site. "Plugin" below means either, unless the table in *What applies to
@@ -64,12 +64,12 @@ follow this checklist where they differ from it.
 
 ### Known gaps in the existing integrations
 
-On 2027-01-01. The first nine rows come from a security review of the Odoo addon (18.0.1.0.13) that day. Odoo 18.0.1.0.14 fixes them. Three are shared with WooCommerce: 1.0.4 fixes two, and keeps the production pair as the fallback of Sandbox mode, a decision still to take. The rows after them were fixed earlier. All are kept as lessons. The first five rows come from a second review the same day: three are open, and the row on the environment is fixed in Odoo, as are the two after it. Each has an item in the section named:
+On 2027-01-01. The first nine rows come from a security review of the Odoo addon (18.0.1.0.13) that day. Odoo 18.0.1.0.14 fixes them. Three are shared with WooCommerce: 1.0.4 fixes two, and still falls back on the production pair in Sandbox mode, which the decision of 2027-01-01 ends for both: never a fallback. The rows after them were fixed earlier. All are kept as lessons. The first five rows come from a second review the same day. Their decisions were taken that day: one budget of ePays calls per shop (S32), a required Merchant Domain in Odoo, and a token of the attempt on WooCommerce's return route. Odoo 18.0.1.0.14 has its two and the row on the environment, as the two rows after it; WooCommerce's are in work. Each has an item in the section named:
 
 | Integration | Gap | Effect | Fixed in |
 |---|---|---|---|
-| Odoo 18.0.1.0.14. WooCommerce 1.0.4 shares one limit between an order's attempts and its workers, and was not checked for this | The limits on the public routes are per payment and per order, and in Odoo per process: nothing caps what all public requests together make the shop ask ePays (section 3.6) | A visitor with many unfinished payments of their own can have each read 5 times a minute: 60 of them, or 15 on four workers, reach the 300 reads a minute of ePays's default, and other customers then read a connection error. No money is at risk. From reading the code, not run | Open: a design decision |
-| Odoo 18.0.1.0.14 | Without a Merchant Domain, the domain and the return address sent follow the request's host (section 3.5) | Only ePays's licence check refuses another host name. Taking the configured address instead would break a shop whose `web.base.url` is stale, so it is a decision | Open: a decision to take |
+| Odoo 18.0.1.0.14. WooCommerce 1.0.4 shares one limit between an order's attempts and its workers, and was not checked for this | The limits on the public routes are per payment and per order, and in Odoo per process: nothing caps what all public requests together make the shop ask ePays (section 3.6) | A visitor with many unfinished payments of their own can have each read 5 times a minute: 60 of them, or 15 on four workers, reach the 300 reads a minute of ePays's default, and other customers then read a connection error. No money is at risk. From reading the code, not run | Odoo 18.0.1.0.14: one budget per shop, with a share for customers and one for the scheduler (S32). WooCommerce: in work |
+| Odoo 18.0.1.0.14 | Without a Merchant Domain, the domain and the return address sent follow the request's host (section 3.5) | Only ePays's licence check refuses another host name. Taking the configured address instead would break a shop whose `web.base.url` is stale, so it is a decision | Odoo 18.0.1.0.14: the Merchant Domain is required, and is the configured one only. The update fills it in with the domain of the provider's last accepted payment |
 | WooCommerce up to 1.0.4. Odoo is not affected: its return route keeps no session, and the status page shows the payment of the caller's own session only | A payment id is nine random digits (ePays draws it from 9e8 values), and the return route sends whoever presents a stored one to the order's pages (section 3.6). The docs called the id a secret because it is not sequential | A script that guesses ids reaches an order's page about once in 9e8 / (payment ids the shop holds) requests. Found by a second review on 2027-01-01, from the code | Open |
 | Odoo up to 18.0.1.0.13, WooCommerce up to 1.0.4 | A payment completes its order in the environment it was created in, whatever the mode is now (section 3.7) | After a switch from Sandbox to Production, a sandbox link created before still confirms its order with a test payment until it expires. Only for orders started while the sandbox was offered to customers, which the settings page warns about (S22) | Odoo 18.0.1.0.14 (S31). WooCommerce: in work |
 | Odoo up to 18.0.1.0.13 | A request left for ePays with an empty master key when a pair was half filled or a key could no longer be read (section 3.2): from the checkout called directly, the return route and the scheduler | ePays refused each one. It does not count a missing key towards its lockout today | 18.0.1.0.14 |
@@ -263,8 +263,10 @@ Read from `error.details.reason`, and turn each into a clear message for the adm
 - [x] API Master Key.
 - [x] Sandbox API ID and Sandbox API Master Key, required in Sandbox and Localhost mode. Each pair goes
       to its own server: outside Production only the sandbox pair is sent, and nothing when it is
-      incomplete. The production pair is never sent to another server (S21).
-      *18.0.1.0.14: `test_s21_the_production_key_is_sent_to_production_only`. The update copies the production pair of a provider that relied on it (`test_the_upgrade_copies_the_production_pair_a_test_mode_was_using`), which keeps sending it until the merchant replaces it: the form warns (`test_s22_the_admin_is_warned_while_the_sandbox_pair_is_the_production_one`).*
+      incomplete. The production pair is never sent to another server, and nothing copies it into the
+      sandbox fields, an update included: without its pair the gateway is not offered in those modes,
+      and the settings say why (S21, S22).
+      *18.0.1.0.14: `test_s21_the_production_key_is_sent_to_production_only`. The update copies nothing, and a provider that relied on the production pair is not offered until it has its own (`test_s21_sandbox_mode_never_uses_the_production_pair`); the form says why (`test_s22_the_admin_is_warned_about_a_mode_without_its_pair`), and also warns when an administrator entered the production pair in the sandbox fields (`test_s22_the_admin_is_warned_while_the_sandbox_pair_is_the_production_one`).*
 - [x] Mode: Production, Sandbox, Localhost. The mode is stored on every attempt as its environment, as
       sandbox and production number payments independently.
 - [x] *Test connection* button. It tests the saved settings of the selected mode with
@@ -281,7 +283,10 @@ Read from `error.details.reason`, and turn each into a clear message for the adm
 - [x] *Sync from ePays* button.
 - [x] Test modes cannot reach customers by accident: Localhost is never shown to them, and Sandbox
       is shown only by an explicit choice, with a warning (S22).
-- [x] The merchant domain sent is the shop's own host.
+- [x] The merchant domain sent is the shop's own, from configuration: never the host a request
+      names. Where it is a setting, it is required: the gateway cannot be enabled without it, and
+      nothing is offered or sent to ePays without it.
+      *18.0.1.0.14: `test_the_merchant_domain_is_required_to_enable_the_provider`, `test_a_provider_without_merchant_domain_is_not_offered_and_sends_nothing`. A payment keeps the domain it was created with (`test_a_payment_keeps_the_merchant_domain_it_was_created_with`), and the update fills in the domain of the last accepted payment (`test_the_upgrade_takes_the_merchant_domain_of_the_last_payment`).*
 - [x] Only administrators can change credentials, the mode or sandbox visibility, through every route
       the platform has (form, REST, RPC).
 - [x] The admin buttons check the same permission: they use the key and reveal the server's IP.
@@ -337,10 +342,10 @@ Read from `error.details.reason`, and turn each into a clear message for the adm
 - [x] `amount` as a string with 3 decimals, and `currency`.
 - [x] `description`: "Order N" in the payment language ("Invoice N" for an invoice alone), cut to 255.
 - [x] `notifyUrl`: the return route, carrying the environment.
-- [ ] `notifyUrl` and `merchantUrl` come from the shop's configured address, or from a request whose host
+- [x] `notifyUrl` and `merchantUrl` come from the shop's configured address, or from a request whose host
       was compared with it, never from a `Host` header as it arrived. Where the platform builds them from
       the request, as Odoo's website does, the server refuses other host names, and the docs say how.
-      *Open in part. 18.0.1.0.14: `_epays_get_base_url` follows the request only for the merchant domain, its sub-domains, that domain without `www.`, or an address set in Odoo (`test_the_return_address_does_not_follow_an_unknown_host`), and `README.rst` asks for a proxy that refuses other host names. Without a Merchant Domain the domain sent is the request's host, so the address still follows it: see Known gaps.*
+      *18.0.1.0.14: `_epays_get_base_url` follows the request only for the merchant domain, its sub-domains, that domain without `www.`, or an address set in Odoo (`test_the_return_address_does_not_follow_an_unknown_host`), and `README.rst` asks for a proxy that refuses other host names. The merchant domain is required and never taken from the request, so a host nobody configured decides nothing. A sub-domain of the merchant domain is still followed: the customer's session lives on the host they shop on.*
 - [x] `merchantUrl`, `merchantDomain`, `lang` (`en` or `ar`).
 - [x] `testMode`: true for anything but production.
 - [x] `expiryDate` in the format in Part 2.
@@ -439,10 +444,18 @@ Read from `error.details.reason`, and turn each into a clear message for the adm
       test: a return with a stored payment id, from a browser that did not start the payment,
       updates the order and lands on a page that shows nothing of it.
       *The route keeps no session and redirects to `/payment/status`, which shows the payment of the caller's own session (`test_a_payment_id_alone_shows_nothing_of_the_order`). A guess costs one lookup, and one ePays read within the limit when it hits.*
-- [ ] Public requests share one budget of ePays calls for the whole shop, below what ePays allows
-      it in a minute, and the excess goes to the scheduler: a limit per payment or per order does not
-      stop a visitor who has many of them.
-      *Open: the limits are per transaction, per documents and per Odoo process. A shared budget needs a counter every worker reads.*
+- [x] The shop has one budget of ePays calls (S32): a limit per payment or per order does not stop
+      a visitor who has many of them, or a shop with many workers. Every request to ePays is counted
+      per clock minute in one record all workers share, by kind of caller. Customers' requests stop
+      at 150 calls: a payment start is refused before any call, and a read goes back to the
+      scheduler. The scheduler stops its run at 90 calls and goes on at the next one, so that neither
+      keeps the other from ePays. The merchant's own actions are counted, never refused.
+      *18.0.1.0.14: the table `payment.epays.call.count`. `test_s32_every_request_to_epays_is_counted_by_kind_of_caller`, `test_s32_customers_stop_at_their_share_of_the_call_budget`, `test_s32_the_scheduler_stops_at_its_share_and_goes_on_at_the_next_run`, `test_s32_a_merchant_action_is_counted_and_never_refused`, and two end-to-end tests. The void of a cancelled order (S8) runs in Odoo's scheduler, so it waits for the next run once the scheduler's share is used.*
+- [x] The budget is asked once, before a flow starts: the calls of a flow that was let in are counted
+      and not cut off, so that no start ends with the old payment voided and no new one created.
+      *`_epays_has_budget` is called before `_epays_lock_documents` in a start, in `_epays_may_read_payment`, and between two payments of the scheduled check.*
+- [x] A count that cannot be read or written lets the call through, with a warning in the log.
+      *`test_s32_a_budget_that_cannot_be_counted_lets_the_call_through`; two workers counting at once both count (`test_s32_two_workers_counting_at_once_both_count`).*
 - [x] The lookup by payment id uses an index: the route is public, and a miss must not read the
       whole table.
       *18.0.1.0.14: `test_the_return_route_finds_a_payment_by_an_index`.*
@@ -671,7 +684,8 @@ ePays's unacknowledged list is the merchant's to-do list.
 ### 3.16 Merchant tools
 
 - [x] **Warnings on the settings page (S22):** unreadable key, an encryption key under 32
-      characters, sandbox shown to customers, no exchange rate, rates over 7 days old.
+      characters, Sandbox or Localhost mode without the Sandbox pair, sandbox shown to customers, no
+      exchange rate, rates over 7 days old.
 - [x] **Admin status check (S19):** reads the current and all replaced payments, at any age, with no
       read limit, and reports the result.
 - [x] Attempt details are visible on the document: status, environment, charged amount, rate, gateway
@@ -816,8 +830,8 @@ Each row needs a test named after the scenario, with this outcome. The test name
 | S18 | Waiting page | Each poll reads ePays within the limit; a customer whose replaced payment is at the bank keeps waiting | `test_s18_the_status_page_reads_epays_for_a_customer_waiting`<br>`test_s18_the_status_page_keeps_a_customer_waiting_on_the_bank` |
 | S19 | Admin status check | Reads the current and all replaced payments, at any age | `test_s19_the_merchant_can_check_a_payment_at_any_age` |
 | S20 | Request content | Same fields; `lineItems` only when they add up to the fils; description "Order N" in the payment language | `test_s20_the_order_lines_are_sent_only_when_they_add_up_to_the_fils`<br>`test_s20_the_payment_request_describes_the_order` |
-| S21 | Master key handling | Encrypted with prefix `epays1:`; refused over plain HTTP; an unreadable key warns the admin and never falls back to another key; the production key is sent to the production server only; not stored without an encryption key | `test_s21_the_database_only_holds_encrypted_master_keys`<br>`test_s21_a_master_key_is_refused_over_plain_http`<br>`test_s21_a_master_key_that_cannot_be_read_is_never_replaced_by_another`<br>`test_s21_the_production_key_is_sent_to_production_only`<br>`test_s21_a_master_key_is_not_stored_without_an_encryption_key` |
-| S22 | Admin warnings | Unreadable key, an encryption key under 32 characters, sandbox shown to customers, no exchange rate, rates over 7 days old | `test_s22_the_provider_warns_about_what_needs_attention`<br>`test_s22_the_admin_is_warned_about_a_short_encryption_key` |
+| S21 | Master key handling | Encrypted with prefix `epays1:`; refused over plain HTTP; an unreadable key warns the admin and never falls back to another key; the production pair is sent to the production server only: Sandbox and Localhost use the Sandbox pair, and without it the gateway is not offered and the settings say why; an empty encryption key is no key | `test_s21_the_database_only_holds_encrypted_master_keys`<br>`test_s21_a_master_key_is_refused_over_plain_http`<br>`test_s21_a_master_key_that_cannot_be_read_is_never_replaced_by_another`<br>`test_s21_the_production_key_is_sent_to_production_only`<br>`test_s21_sandbox_mode_never_uses_the_production_pair`<br>`test_s21_a_master_key_is_not_stored_without_an_encryption_key` |
+| S22 | Admin warnings | Unreadable key, an encryption key under 32 characters, Sandbox or Localhost mode without the Sandbox pair, sandbox shown to customers, no exchange rate, rates over 7 days old | `test_s22_the_provider_warns_about_what_needs_attention`<br>`test_s22_the_admin_is_warned_about_a_short_encryption_key`<br>`test_s22_the_admin_is_warned_about_a_mode_without_its_pair` |
 | S23 | Gateway sync | Follows `nextCursor`, up to 10 pages | `test_s23_the_sync_follows_the_pages_of_gateways` |
 | S24 | Void refused while the customer may be paying | Not reported as a connection failure, no second payment, void retried once ePays allows it | `test_s24_a_void_refused_while_the_customer_pays_is_no_connection_failure`<br>`test_s24_a_refused_void_that_is_still_pending_is_no_connection_failure`<br>`test_s24_an_orphan_in_flight_is_kept_until_epays_allows_the_void` |
 | S25 | Merchant releases a refused payment | Answers that refusal only: a later one holds again, and other payments are still read before a new one. Not offered when the document expects nothing | `test_s25_a_later_refusal_holds_a_released_order_again` |
@@ -827,6 +841,7 @@ Each row needs a test named after the scenario, with this outcome. The test name
 | S29 | Completed payment that cannot be applied | Read again; the merchant is told once, by note, log and email | `test_s29_a_completed_payment_that_cannot_be_applied_is_reported_once` |
 | S30 | Scheduled read that fails | Payment stays watched, for at most 3 days after the first failure; a good read resets that; other payments are still read | `test_s30_a_failed_scheduled_read_keeps_a_watched_payment_watched`<br>`test_s30_the_watch_ends_three_days_after_the_first_failure`<br>`test_s30_a_good_read_resets_the_failures` |
 | S31 | Completed payment of another environment than Production, in Production mode | Not paid; handled as S14 | `test_s31_a_test_payment_does_not_pay_an_order_in_production_mode` |
+| S32 | Shop-wide call budget | Every request to ePays is counted per clock minute in one record all workers share, by kind of caller. Customers' requests stop at 150 calls: a payment start is refused before any call ("Too many payments are being made right now. Please try again in a minute."), a read on the return route or waiting page goes back to the scheduler as a limited one does (S10). The scheduler stops its run at 90 calls and goes on at the next one. The merchant's own actions are counted, never refused | `test_s32_customers_stop_at_their_share_of_the_call_budget`<br>`test_s32_the_scheduler_stops_at_its_share_and_goes_on_at_the_next_run`<br>`test_s32_a_merchant_action_is_counted_and_never_refused`<br>`test_s32_a_budget_that_cannot_be_counted_lets_the_call_through` |
 
 ---
 

@@ -19,7 +19,8 @@
                            password="True"
                            required="code == 'epays' and state != 'disabled' and epays_mode != 'production'"/>
                     <field name="epays_merchant_domain"
-                           placeholder="Leave empty to use the website domain"/>
+                           placeholder="shop.example.com"
+                           required="code == 'epays' and state != 'disabled'"/>
                     <field name="epays_mode" widget="radio" required="code == 'epays'"/>
                     <field name="epays_api_url" widget="url"/>
                     <div class="alert alert-warning" role="alert" colspan="2"

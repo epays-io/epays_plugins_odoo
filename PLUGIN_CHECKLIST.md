@@ -62,12 +62,12 @@ follow this checklist where they differ from it.
 
 ### Known gaps in the existing integrations
 
-On 2027-01-01. The first nine rows come from a security review of the Odoo addon (18.0.1.0.13) that day. Odoo 18.0.1.0.14 fixes them. Three are shared with WooCommerce: 1.0.4 fixes two, and keeps the production pair as the fallback of Sandbox mode, a decision still to take. The rows after them were fixed earlier. All are kept as lessons. The first five rows come from a second review the same day: three are open, and the row on the environment is fixed in Odoo, as are the two after it. Each has an item in the section named:
+On 2027-01-01. The first nine rows come from a security review of the Odoo addon (18.0.1.0.13) that day. Odoo 18.0.1.0.14 fixes them. Three are shared with WooCommerce: 1.0.4 fixes two, and still falls back on the production pair in Sandbox mode, which the decision of 2027-01-01 ends for both: never a fallback. The rows after them were fixed earlier. All are kept as lessons. The first five rows come from a second review the same day. Their decisions were taken that day: one budget of ePays calls per shop (S32), a required Merchant Domain in Odoo, and a token of the attempt on WooCommerce's return route. Odoo 18.0.1.0.14 has its two and the row on the environment, as the two rows after it; WooCommerce's are in work. Each has an item in the section named:
 
 | Integration | Gap | Effect | Fixed in |
 |---|---|---|---|
-| Odoo 18.0.1.0.14. WooCommerce 1.0.4 shares one limit between an order's attempts and its workers, and was not checked for this | The limits on the public routes are per payment and per order, and in Odoo per process: nothing caps what all public requests together make the shop ask ePays (section 3.6) | A visitor with many unfinished payments of their own can have each read 5 times a minute: 60 of them, or 15 on four workers, reach the 300 reads a minute of ePays's default, and other customers then read a connection error. No money is at risk. From reading the code, not run | Open: a design decision |
-| Odoo 18.0.1.0.14 | Without a Merchant Domain, the domain and the return address sent follow the request's host (section 3.5) | Only ePays's licence check refuses another host name. Taking the configured address instead would break a shop whose `web.base.url` is stale, so it is a decision | Open: a decision to take |
+| Odoo 18.0.1.0.14. WooCommerce 1.0.4 shares one limit between an order's attempts and its workers, and was not checked for this | The limits on the public routes are per payment and per order, and in Odoo per process: nothing caps what all public requests together make the shop ask ePays (section 3.6) | A visitor with many unfinished payments of their own can have each read 5 times a minute: 60 of them, or 15 on four workers, reach the 300 reads a minute of ePays's default, and other customers then read a connection error. No money is at risk. From reading the code, not run | Odoo 18.0.1.0.14: one budget per shop, with a share for customers and one for the scheduler (S32). WooCommerce: in work |
+| Odoo 18.0.1.0.14 | Without a Merchant Domain, the domain and the return address sent follow the request's host (section 3.5) | Only ePays's licence check refuses another host name. Taking the configured address instead would break a shop whose `web.base.url` is stale, so it is a decision | Odoo 18.0.1.0.14: the Merchant Domain is required, and is the configured one only. The update fills it in with the domain of the provider's last accepted payment |
 | WooCommerce up to 1.0.4. Odoo is not affected: its return route keeps no session, and the status page shows the payment of the caller's own session only | A payment id is nine random digits (ePays draws it from 9e8 values), and the return route sends whoever presents a stored one to the order's pages (section 3.6). The docs called the id a secret because it is not sequential | A script that guesses ids reaches an order's page about once in 9e8 / (payment ids the shop holds) requests. Found by a second review on 2027-01-01, from the code | Open |
 | Odoo up to 18.0.1.0.13, WooCommerce up to 1.0.4 | A payment completes its order in the environment it was created in, whatever the mode is now (section 3.7) | After a switch from Sandbox to Production, a sandbox link created before still confirms its order with a test payment until it expires. Only for orders started while the sandbox was offered to customers, which the settings page warns about (S22) | Odoo 18.0.1.0.14 (S31). WooCommerce: in work |
 | Odoo up to 18.0.1.0.13 | A request left for ePays with an empty master key when a pair was half filled or a key could no longer be read (section 3.2): from the checkout called directly, the return route and the scheduler | ePays refused each one. It does not count a missing key towards its lockout today | 18.0.1.0.14 |
@@ -259,7 +259,9 @@ Read from `error.details.reason`, and turn each into a clear message for the adm
 - [ ] API Master Key.
 - [ ] Sandbox API ID and Sandbox API Master Key, required in Sandbox and Localhost mode. Each pair goes
       to its own server: outside Production only the sandbox pair is sent, and nothing when it is
-      incomplete. The production pair is never sent to another server (S21).
+      incomplete. The production pair is never sent to another server, and nothing copies it into the
+      sandbox fields, an update included: without its pair the gateway is not offered in those modes,
+      and the settings say why (S21, S22).
 - [ ] Mode: Production, Sandbox, Localhost. The mode is stored on every attempt as its environment, as
       sandbox and production number payments independently.
 - [ ] *Test connection* button. It tests the saved settings of the selected mode with
@@ -276,7 +278,9 @@ Read from `error.details.reason`, and turn each into a clear message for the adm
 - [ ] *Sync from ePays* button.
 - [ ] Test modes cannot reach customers by accident: Localhost is never shown to them, and Sandbox
       is shown only by an explicit choice, with a warning (S22).
-- [ ] The merchant domain sent is the shop's own host.
+- [ ] The merchant domain sent is the shop's own, from configuration: never the host a request
+      names. Where it is a setting, it is required: the gateway cannot be enabled without it, and
+      nothing is offered or sent to ePays without it.
 - [ ] Only administrators can change credentials, the mode or sandbox visibility, through every route
       the platform has (form, REST, RPC).
 - [ ] The admin buttons check the same permission: they use the key and reveal the server's IP.
@@ -418,9 +422,15 @@ Read from `error.details.reason`, and turn each into a clear message for the adm
       see it, or a random token of the attempt put in `notifyUrl` and compared in constant time. The
       test: a return with a stored payment id, from a browser that did not start the payment,
       updates the order and lands on a page that shows nothing of it.
-- [ ] Public requests share one budget of ePays calls for the whole shop, below what ePays allows
-      it in a minute, and the excess goes to the scheduler: a limit per payment or per order does not
-      stop a visitor who has many of them.
+- [ ] The shop has one budget of ePays calls (S32): a limit per payment or per order does not stop
+      a visitor who has many of them, or a shop with many workers. Every request to ePays is counted
+      per clock minute in one record all workers share, by kind of caller. Customers' requests stop
+      at 150 calls: a payment start is refused before any call, and a read goes back to the
+      scheduler. The scheduler stops its run at 90 calls and goes on at the next one, so that neither
+      keeps the other from ePays. The merchant's own actions are counted, never refused.
+- [ ] The budget is asked once, before a flow starts: the calls of a flow that was let in are counted
+      and not cut off, so that no start ends with the old payment voided and no new one created.
+- [ ] A count that cannot be read or written lets the call through, with a warning in the log.
 - [ ] The lookup by payment id uses an index: the route is public, and a miss must not read the
       whole table.
 - [ ] A read that is limited or fails hands the attempt back to the scheduler: the notification may be
@@ -638,7 +648,8 @@ ePays's unacknowledged list is the merchant's to-do list.
 ### 3.16 Merchant tools
 
 - [ ] **Warnings on the settings page (S22):** unreadable key, an encryption key under 32
-      characters, sandbox shown to customers, no exchange rate, rates over 7 days old.
+      characters, Sandbox or Localhost mode without the Sandbox pair, sandbox shown to customers, no
+      exchange rate, rates over 7 days old.
 - [ ] **Admin status check (S19):** reads the current and all replaced payments, at any age, with no
       read limit, and reports the result.
 - [ ] Attempt details are visible on the document: status, environment, charged amount, rate, gateway
@@ -750,8 +761,8 @@ Each row needs a test named after the scenario, with this outcome. The test name
 | S18 | Waiting page | Each poll reads ePays within the limit; a customer whose replaced payment is at the bank keeps waiting | |
 | S19 | Admin status check | Reads the current and all replaced payments, at any age | |
 | S20 | Request content | Same fields; `lineItems` only when they add up to the fils; description "Order N" in the payment language | |
-| S21 | Master key handling | Encrypted with prefix `epays1:`; refused over plain HTTP; an unreadable key warns the admin and never falls back to another key; the production key is sent to the production server only; not stored without an encryption key | |
-| S22 | Admin warnings | Unreadable key, an encryption key under 32 characters, sandbox shown to customers, no exchange rate, rates over 7 days old | |
+| S21 | Master key handling | Encrypted with prefix `epays1:`; refused over plain HTTP; an unreadable key warns the admin and never falls back to another key; the production pair is sent to the production server only: Sandbox and Localhost use the Sandbox pair, and without it the gateway is not offered and the settings say why; an empty encryption key is no key | |
+| S22 | Admin warnings | Unreadable key, an encryption key under 32 characters, Sandbox or Localhost mode without the Sandbox pair, sandbox shown to customers, no exchange rate, rates over 7 days old | |
 | S23 | Gateway sync | Follows `nextCursor`, up to 10 pages | |
 | S24 | Void refused while the customer may be paying | Not reported as a connection failure, no second payment, void retried once ePays allows it | |
 | S25 | Merchant releases a refused payment | Answers that refusal only: a later one holds again, and other payments are still read before a new one. Not offered when the document expects nothing | |
@@ -761,6 +772,7 @@ Each row needs a test named after the scenario, with this outcome. The test name
 | S29 | Completed payment that cannot be applied | Read again; the merchant is told once, by note, log and email | |
 | S30 | Scheduled read that fails | Payment stays watched, for at most 3 days after the first failure; a good read resets that; other payments are still read | |
 | S31 | Completed payment of another environment than Production, in Production mode | Not paid; handled as S14 | |
+| S32 | Shop-wide call budget | Every request to ePays is counted per clock minute in one record all workers share, by kind of caller. Customers' requests stop at 150 calls: a payment start is refused before any call ("Too many payments are being made right now. Please try again in a minute."), a read on the return route or waiting page goes back to the scheduler as a limited one does (S10). The scheduler stops its run at 90 calls and goes on at the next one. The merchant's own actions are counted, never refused | |
 
 ---
 

@@ -102,6 +102,9 @@ class PaymentEpaysUnansweredRequest(models.Model):
         for index, request in enumerate(requests):
             if index and deadline is not None and time.monotonic() >= deadline:
                 break
+            # The scheduled check's share of the shop's call budget (S32) is used up.
+            if not self.env['payment.epays.call.count']._epays_has_budget():
+                break
             reference = request.reference
             if request.create_date < now - const.UNANSWERED_REQUEST_MAX_AGE:
                 _logger.warning(

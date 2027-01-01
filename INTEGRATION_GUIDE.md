@@ -199,8 +199,9 @@ section 7.
 Each pair goes to its own server. Production sends the production pair; Sandbox and Localhost send
 the sandbox pair, and nothing when it is incomplete. **Never fall back on the production pair
 there**: the sandbox is not protected as production is, and Localhost is whatever answers on that
-machine. A plugin that used to fall back copies the production pair into the sandbox fields once,
-when it updates, for the sites that relied on it.
+machine. A plugin that used to fall back copies nothing when it updates: the production key must
+not be written down as a sandbox one. Without the sandbox pair the gateway is not offered in those
+modes, and the settings say why.
 
 **Master key fields**
 
@@ -236,7 +237,7 @@ This button is the only place a detailed failure is shown. Customers only ever s
 
 | Setting | Type | Notes |
 |---|---|---|
-| Merchant domain | Text or automatic | Odoo has a setting. WooCommerce always uses the site's host |
+| Merchant domain | Text or automatic | From configuration, never from a request's `Host` header. Odoo has a required setting: several websites can share a database. WooCommerce always uses the site's host |
 | Sandbox visibility | Switch | Staff only by default. Administrators only |
 | Payment page language | Choice | Customer's language (default), English or Arabic |
 | Payment link expiry | Minutes | Default 60 |
@@ -531,7 +532,7 @@ a scheduled job as the safety net.
     No match: log it, and send the customer to the cart
 4.  Take the order's lock, as the return and the server call can arrive together
 5.  Stop if this payment already paid the order
-6.  Limit reads: at most 5 a minute per payment
+6.  Limit reads: at most 5 a minute per payment, and within the shop's call budget (section 5)
 7.  GET /api/v2/Payments/{paymentId}
 8.  Map the status
 9.  If completed, verify the amount, currency, udf2 and udf3 against what was stored, and that
@@ -730,6 +731,23 @@ Starting a payment is a public route that calls ePays, so limit it as you limit 
 at most 5 starts a minute per order, counted before any ePays call and whether or not the start
 succeeds, and no new payment while 10 replaced ones can still be paid, as each retry reads them all.
 Over either limit, ask the customer to try again later; do not void anything.
+
+Those limits are per payment and per order. A visitor with many carts, or a shop with many workers,
+can still use up what ePays allows the shop in a minute (300 requests by default), and the calls
+ePays refuses are what locks a licence. So **give the shop one call budget (S32)**:
+
+- Count every request to ePays per clock minute (`floor(unix time / 60)`) in one record that all
+  workers share, by kind of caller. One count for the whole shop, whatever the credentials.
+- Customers' requests (a payment start, the return route, the waiting page) stop at 150 calls a
+  minute. A start is refused before any call: "Too many payments are being made right now. Please
+  try again in a minute." A read goes back to the scheduler, as a limited one does.
+- The scheduler stops its run at 90 calls a minute and goes on at the next one. Separate shares,
+  so that neither customers nor the scheduler can keep the other from ePays.
+- The merchant's own actions are counted and never refused.
+- Ask once, before a flow starts. The calls of a flow that was let in are counted and not cut off:
+  a start must not end with the old payment voided and no new one created.
+- If the count cannot be read or written, let the call through and log a warning: a storage
+  problem must not stop payments, and the other limits still hold.
 
 Run this before creating any payment, while holding the order's lock:
 
