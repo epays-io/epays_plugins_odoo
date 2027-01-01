@@ -26,11 +26,11 @@ them to your server.
 
 ### 1. Put the module on the server
 
-From the release zip (`payment_epays-18.0.1.0.13.zip`):
+From the release zip (`payment_epays-18.0.1.0.14.zip`):
 
 ```sh
 sudo mkdir -p /opt/odoo/custom-addons
-sudo unzip payment_epays-18.0.1.0.13.zip -d /opt/odoo/custom-addons
+sudo unzip payment_epays-18.0.1.0.14.zip -d /opt/odoo/custom-addons
 sudo chown -R odoo:odoo /opt/odoo/custom-addons
 ls /opt/odoo/custom-addons/payment_epays/__manifest__.py    # must exist
 ```
@@ -46,7 +46,8 @@ sudo chown -R odoo:odoo /opt/odoo/epays_plugins_odoo
 
 Edit `/etc/odoo/odoo.conf` and append the folder that **contains** `payment_epays`
 (`/opt/odoo/custom-addons`, or `/opt/odoo/epays_plugins_odoo` for a clone) to `addons_path`. Behind a
-reverse proxy (nginx, a load balancer), also enable `proxy_mode`:
+reverse proxy (nginx, a load balancer), also enable `proxy_mode`, and have the proxy answer only for
+your own host names (Odoo itself answers any name it is sent):
 
 ```ini
 [options]
@@ -74,7 +75,7 @@ Check the result:
 ```sh
 sudo -u odoo psql -d <database> -c \
     "SELECT name, state, latest_version FROM ir_module_module WHERE name = 'payment_epays';"
-# payment_epays | installed | 18.0.1.0.13
+# payment_epays | installed | 18.0.1.0.14
 ```
 
 **ePays not under Payment Providers?** Odoo lists only the providers of the company selected in
@@ -94,7 +95,7 @@ on its addons path, then install:
 
 ```sh
 # docker-compose.yml, service odoo:  volumes: ["./addons:/mnt/extra-addons"]
-mkdir -p addons && unzip payment_epays-18.0.1.0.13.zip -d addons
+mkdir -p addons && unzip payment_epays-18.0.1.0.14.zip -d addons
 docker compose run --rm odoo odoo -d <database> -i website_sale,account_payment,payment_epays \
     --stop-after-init
 docker compose restart odoo
@@ -110,7 +111,7 @@ Add the module to your Odoo.sh project repository and push; Odoo.sh builds the b
 ```sh
 git clone git@github.com:<you>/<odoo-sh-project>.git && cd <odoo-sh-project>
 git checkout <staging-branch>
-unzip /path/to/payment_epays-18.0.1.0.13.zip -d .       # the module folder at the root
+unzip /path/to/payment_epays-18.0.1.0.14.zip -d .       # the module folder at the root
 git add payment_epays
 git commit -m "Add the ePays payment provider"
 git push
@@ -124,7 +125,7 @@ builds are neutralised: their ePays master keys are cleared, so enter sandbox ke
 ### Windows (Odoo installer)
 
 ```powershell
-Expand-Archive .\payment_epays-18.0.1.0.13.zip -DestinationPath "C:\odoo\custom-addons"
+Expand-Archive .\payment_epays-18.0.1.0.14.zip -DestinationPath "C:\odoo\custom-addons"
 # add C:\odoo\custom-addons to addons_path in "C:\Program Files\Odoo 18.0\server\odoo.conf"
 Restart-Service odoo-server-18.0      # the service name may differ; see services.msc
 ```
@@ -159,7 +160,7 @@ version would stay behind):
 
 ```sh
 sudo rm -rf /opt/odoo/custom-addons/payment_epays
-sudo unzip payment_epays-18.0.1.0.13.zip -d /opt/odoo/custom-addons
+sudo unzip payment_epays-18.0.1.0.14.zip -d /opt/odoo/custom-addons
 sudo chown -R odoo:odoo /opt/odoo/custom-addons/payment_epays
 ```
 
@@ -172,14 +173,14 @@ sudo -u odoo git -C /opt/odoo/epays_plugins_odoo pull
 **Docker**, replace the folder mounted on `/mnt/extra-addons`:
 
 ```sh
-rm -rf addons/payment_epays && unzip payment_epays-18.0.1.0.13.zip -d addons
+rm -rf addons/payment_epays && unzip payment_epays-18.0.1.0.14.zip -d addons
 ```
 
 **Windows**:
 
 ```powershell
 Remove-Item -Recurse -Force "C:\odoo\custom-addons\payment_epays"
-Expand-Archive .\payment_epays-18.0.1.0.13.zip -DestinationPath "C:\odoo\custom-addons"
+Expand-Archive .\payment_epays-18.0.1.0.14.zip -DestinationPath "C:\odoo\custom-addons"
 ```
 
 **Odoo.sh**, replace the folder in your project repository and push; because the new version has
@@ -187,7 +188,7 @@ a higher `version`, Odoo.sh updates the module on its own when it builds the bra
 
 ```sh
 cd <odoo-sh-project>
-git rm -r -q payment_epays && unzip /path/to/payment_epays-18.0.1.0.13.zip -d .
+git rm -r -q payment_epays && unzip /path/to/payment_epays-18.0.1.0.14.zip -d .
 git add payment_epays && git commit -m "Update the ePays payment provider to 18.0.1.0.8" && git push
 ```
 
@@ -253,6 +254,7 @@ sudo systemctl start odoo
 
 | Version | Changes | Update notes |
 |---|---|---|
+| 18.0.1.0.14 | Security review fixes, see [CHANGELOG.md](CHANGELOG.md): the production keys are sent to the production server only, the payment link stays out of the server log, starting a payment is limited per order, and the return address no longer follows an unknown host name | Run the update: it adds a column to `payment_epays_unanswered_request` and an index to `payment_transaction`. **Sandbox and Localhost mode now need the sandbox API ID and master key.** A provider in one of those modes that used the production pair gets it copied to the sandbox fields, so it keeps working, with a warning on its form: replace it with a sandbox pair from ePays. If your shop answers on a host name that is neither the merchant domain nor set in Odoo, set the website's domain. |
 | 18.0.1.0.13 | *Sync from ePays* finds Samsung Pay on every ePays server. Where ePays numbers it 8, as on the sandbox, the separate Samsung Pay option never appeared at checkout | No data change. If you offer Samsung Pay as a separate option, click *Sync from ePays* after the update. |
 | 18.0.1.0.12 | The scheduled check reads every open payment, also when there are more than one run can read or ePays is slow. Before, the oldest could be left out every time | No data change. Shops with many open payments should update. |
 | 18.0.1.0.11 | After a payment request timed out, the scheduled check no longer voids the open payment of another shop that uses the same ePays API id and has the same order or invoice number | Run the update: it adds a column to `payment_epays_unanswered_request`. Shops that share an API id should update. |

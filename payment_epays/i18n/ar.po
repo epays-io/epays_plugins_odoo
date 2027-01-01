@@ -4,9 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: Odoo Server 18.0-20260908\n"
+"Project-Id-Version: Odoo Server 18.0-20261112\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-05 06:23+0000\n"
+"POT-Creation-Date: 2027-01-01 13:30+0000\n"
 "PO-Revision-Date: 2026-09-26 11:12+0000\n"
 "Last-Translator: \n"
 "Language-Team: Arabic\n"
@@ -148,7 +148,8 @@ msgstr ""
 msgid ""
 "An unanswered ePays payment request needs a sales order or invoice "
 "reference."
-msgstr "يحتاج طلب دفع ePays الذي لم تتم الإجابة عليه إلى مرجع أمر بيع أو فاتورة."
+msgstr ""
+"يحتاج طلب دفع ePays الذي لم تتم الإجابة عليه إلى مرجع أمر بيع أو فاتورة."
 
 #. module: payment_epays
 #: model:payment.method,name:payment_epays.payment_method_epays_apple_pay
@@ -158,6 +159,7 @@ msgstr "Apple Pay"
 
 #. module: payment_epays
 #: model:ir.model.fields.selection,name:payment_epays.selection__payment_provider__epays_payment_lang__ar
+#: model:ir.model.fields.selection,name:payment_epays.selection__payment_transaction__epays_lang__ar
 msgid "Arabic"
 msgstr "العربية"
 
@@ -196,6 +198,11 @@ msgid "Card"
 msgstr "البطاقة"
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_charge_refused
+msgid "Charge Refused"
+msgstr "خصم مرفوض"
+
+#. module: payment_epays
 #: model_terms:ir.ui.view,arch_db:payment_epays.payment_transaction_form
 msgid "Check ePays Status"
 msgstr "التحقق من الحالة في ePays"
@@ -217,6 +224,7 @@ msgstr "الشركات"
 
 #. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__company_id
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__company_id
 msgid "Company"
 msgstr "الشركة"
 
@@ -271,6 +279,7 @@ msgstr ""
 
 #. module: payment_epays
 #: model:ir.model.fields.selection,name:payment_epays.selection__payment_provider__epays_payment_lang__en
+#: model:ir.model.fields.selection,name:payment_epays.selection__payment_transaction__epays_lang__en
 msgid "English"
 msgstr "الإنجليزية"
 
@@ -286,6 +295,11 @@ msgstr "البيئة"
 #: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_exchange_rate
 msgid "Exchange Rate"
 msgstr "سعر الصرف"
+
+#. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_rate_source
+msgid "Exchange Rate Source"
+msgstr "مصدر سعر الصرف"
 
 #. module: payment_epays
 #: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
@@ -376,16 +390,6 @@ msgstr "آخر تحديث في"
 
 #. module: payment_epays
 #: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
-msgid "Leave empty to use the production API ID"
-msgstr "اتركه فارغًا لاستخدام معرّف API الخاص بالإنتاج"
-
-#. module: payment_epays
-#: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
-msgid "Leave empty to use the production master key"
-msgstr "اتركه فارغًا لاستخدام المفتاح الرئيسي الخاص بالإنتاج"
-
-#. module: payment_epays
-#: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
 msgid "Leave empty to use the website domain"
 msgstr "اتركه فارغًا لاستخدام نطاق الموقع الإلكتروني"
 
@@ -417,32 +421,6 @@ msgstr "ماستركارد"
 #: model:ir.model.fields,field_description:payment_epays.field_payment_provider__epays_merchant_domain
 msgid "Merchant Domain"
 msgstr "نطاق التاجر"
-
-#. module: payment_epays
-#: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_lang
-msgid "ePays Page Language"
-msgstr "لغة صفحة ePays"
-
-#. module: payment_epays
-#: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_lang
-msgid ""
-"The language the ePays page was opened in, and the customer's messages follow."
-msgstr "اللغة التي فُتحت بها صفحة ePays، وتتبعها رسائل العميل."
-
-#. module: payment_epays
-#: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_rate_source
-msgid "Exchange Rate Source"
-msgstr "مصدر سعر الصرف"
-
-#. module: payment_epays
-#: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_rate_source
-msgid "Where the exchange rate of a converted payment came from."
-msgstr "مصدر سعر الصرف لدفعة جرى تحويلها."
-
-#. module: payment_epays
-#: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_charge_refused
-msgid "Charge Refused"
-msgstr "خصم مرفوض"
 
 #. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_review_needed
@@ -678,12 +656,6 @@ msgid "The %s contains spaces or line breaks. Copy it again from ePays."
 msgstr "يحتوي %s على مسافات أو فواصل أسطر. انسخه مجددًا من ePays."
 
 #. module: payment_epays
-#. odoo-python
-#: code:addons/payment_epays/models/payment_provider.py:0
-msgid "The API ID and the API master key are required."
-msgstr "معرّف API والمفتاح الرئيسي لـ API مطلوبان."
-
-#. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_api_id
 msgid "The API ID of the ePays merchant, used in production."
 msgstr "معرّف API الخاص بتاجر ePays، ويُستخدم في الإنتاج."
@@ -691,11 +663,11 @@ msgstr "معرّف API الخاص بتاجر ePays، ويُستخدم في ال�
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_sandbox_api_id
 msgid ""
-"The API ID used in Sandbox and Localhost mode. Leave empty to use the "
-"production API ID."
+"The API ID used in Sandbox and Localhost mode. The production API ID is "
+"never sent to those servers."
 msgstr ""
-"معرّف API المستخدم في وضع بيئة الاختبار والخادم المحلي. اتركه فارغًا "
-"لاستخدام معرّف API الخاص بالإنتاج."
+"معرّف API المستخدم في وضع بيئة الاختبار والخادم المحلي. لا يُرسل معرّف API "
+"الخاص بالإنتاج إلى هذين الخادمين أبدًا."
 
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_master_key
@@ -709,11 +681,12 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_sandbox_master_key
 msgid ""
-"The API master key used in Sandbox and Localhost mode. Leave empty to use "
-"the production master key. Once saved, it is never shown again."
+"The API master key used in Sandbox and Localhost mode. The production master"
+" key is never sent to those servers. Once saved, it is never shown again."
 msgstr ""
-"المفتاح الرئيسي لـ API المستخدم في وضع بيئة الاختبار والخادم المحلي. اتركه "
-"فارغًا لاستخدام المفتاح الرئيسي الخاص بالإنتاج. بعد حفظه لا يُعرض مرة أخرى."
+"المفتاح الرئيسي لـ API المستخدم في وضع بيئة الاختبار والخادم المحلي. لا "
+"يُرسل المفتاح الرئيسي الخاص بالإنتاج إلى هذين الخادمين أبدًا. بعد حفظه لا "
+"يُعرض مرة أخرى."
 
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_epays_gateway__payment_method_id
@@ -761,7 +734,9 @@ msgstr ""
 #. odoo-python
 #: code:addons/payment_epays/models/payment_provider.py:0
 msgid "The ePays master keys cannot be exported, searched, grouped or sorted."
-msgstr "لا يمكن تصدير المفاتيح الرئيسية لـ ePays أو البحث فيها أو تجميعها أو ترتيبها."
+msgstr ""
+"لا يمكن تصدير المفاتيح الرئيسية لـ ePays أو البحث فيها أو تجميعها أو "
+"ترتيبها."
 
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_payment_url
@@ -778,12 +753,24 @@ msgid ""
 "The ePays server that takes the payments. Production takes real payments and"
 " is the only mode allowed when the provider is Enabled. Sandbox and "
 "Localhost (an ePays API running on this server, for development) send test "
-"payments with the sandbox credentials."
+"payments with the sandbox credentials, which they require."
 msgstr ""
 "خادم ePays الذي يستقبل المدفوعات. يستقبل الإنتاج مدفوعات حقيقية، وهو الوضع "
 "الوحيد المسموح به عندما يكون المزود مفعّلًا. أما بيئة الاختبار والخادم "
 "المحلي (واجهة ePays تعمل على هذا الخادم، للتطوير) فيرسلان مدفوعات تجريبية "
-"ببيانات اعتماد بيئة الاختبار."
+"ببيانات اعتماد بيئة الاختبار، وهي مطلوبة لهما."
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"The encryption key of this server (epays_encryption_key) has fewer than "
+"%(length)s characters, so it can be guessed from a copy of the database. Set"
+" a random one of at least that length, then enter the master keys again."
+msgstr ""
+"مفتاح التشفير على هذا الخادم (epays_encryption_key) أقل من %(length)s حرفًا،"
+" ويمكن تخمينه من نسخة من قاعدة البيانات. عيّن مفتاحًا عشوائيًا بهذا الطول "
+"على الأقل، ثم أدخل المفاتيح الرئيسية مرة أخرى."
 
 #. module: payment_epays
 #. odoo-python
@@ -800,7 +787,9 @@ msgstr ""
 msgid ""
 "The first scheduled read that failed since the last good one. The payment "
 "stays checked for at most three days from then."
-msgstr "أول قراءة مجدولة فشلت منذ آخر قراءة ناجحة. تبقى الدفعة قيد المتابعة لمدة ثلاثة أيام كحد أقصى من ذلك الوقت."
+msgstr ""
+"أول قراءة مجدولة فشلت منذ آخر قراءة ناجحة. تبقى الدفعة قيد المتابعة لمدة "
+"ثلاثة أيام كحد أقصى من ذلك الوقت."
 
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_gateway_response
@@ -844,11 +833,29 @@ msgstr ""
 "ثم لغة العميل."
 
 #. module: payment_epays
+#: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_lang
+msgid ""
+"The language the ePays page was opened in, and the customer's messages "
+"follow."
+msgstr "اللغة التي فُتحت بها صفحة ePays، وتتبعها رسائل العميل."
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"The master key cannot be stored: this server has no encryption key. Set "
+"epays_encryption_key in the Odoo configuration file."
+msgstr ""
+"لا يمكن حفظ المفتاح الرئيسي: لا يوجد مفتاح تشفير على هذا الخادم. عيّن "
+"epays_encryption_key في ملف إعدادات Odoo."
+
+#. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_unapplied_reported
 msgid ""
 "The merchant was told that ePays charged this payment and Odoo could not "
 "record it."
-msgstr "تم إبلاغ التاجر بأن ePays حصّل هذه الدفعة وأن أودو لم يتمكن من تسجيلها."
+msgstr ""
+"تم إبلاغ التاجر بأن ePays حصّل هذه الدفعة وأن أودو لم يتمكن من تسجيلها."
 
 #. module: payment_epays
 #. odoo-python
@@ -887,13 +894,23 @@ msgstr ""
 "عند اكتمال الدفع."
 
 #. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"The sandbox credentials are the production ones, so the production master "
+"key is sent to the server of this mode. Replace them with a sandbox pair "
+"from ePays."
+msgstr ""
+"بيانات اعتماد بيئة الاختبار هي نفسها بيانات اعتماد الإنتاج، ولذلك يُرسل "
+"المفتاح الرئيسي الخاص بالإنتاج إلى خادم هذا الوضع. استبدلها ببيانات اعتماد "
+"بيئة الاختبار من ePays."
+
+#. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_watch_until
 msgid ""
-"The scheduled check reads this payment until then, as ePays can still "
-"charge it."
-msgstr ""
-"يقرأ الفحص المجدول هذه الدفعة حتى ذلك الوقت، إذ يمكن أن يخصمها "
-"ePays."
+"The scheduled check reads this payment until then, as ePays can still charge"
+" it."
+msgstr "يقرأ الفحص المجدول هذه الدفعة حتى ذلك الوقت، إذ يمكن أن يخصمها ePays."
 
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__code
@@ -962,6 +979,13 @@ msgstr ""
 #. module: payment_epays
 #. odoo-python
 #: code:addons/payment_epays/models/payment_transaction.py:0
+msgid "Too many payments were started for this order. Please try again later."
+msgstr ""
+"تم بدء عدد كبير من عمليات الدفع لهذا الطلب. يرجى المحاولة مرة أخرى لاحقًا."
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_transaction.py:0
 msgid "Transaction %(reference)s: %(state)s."
 msgstr "المعاملة %(reference)s: %(state)s."
 
@@ -1001,6 +1025,11 @@ msgstr ""
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_warnings
 msgid "What the administrator should know about this provider now."
 msgstr "ما ينبغي للمسؤول معرفته عن هذا المزوّد الآن."
+
+#. module: payment_epays
+#: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_rate_source
+msgid "Where the exchange rate of a converted payment came from."
+msgstr "مصدر سعر الصرف لدفعة جرى تحويلها."
 
 #. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_at_bank
@@ -1147,6 +1176,11 @@ msgid "ePays Merchant Domain"
 msgstr "نطاق تاجر ePays"
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_lang
+msgid "ePays Page Language"
+msgstr "لغة صفحة ePays"
+
+#. module: payment_epays
 #. odoo-python
 #: code:addons/payment_epays/models/payment_transaction.py:0
 msgid "ePays Payment ID"
@@ -1202,7 +1236,10 @@ msgid ""
 "ePays charged the customer for payment %(payment)s (transaction "
 "%(reference)s), but Odoo could not record it. Odoo keeps reading it: check "
 "why, and refund it on ePays if it is not needed."
-msgstr "حصّل ePays المبلغ من العميل للدفعة %(payment)s (المعاملة %(reference)s)، لكن أودو لم يتمكن من تسجيلها. يواصل أودو قراءتها: تحقق من السبب، واسترد المبلغ عبر ePays إذا لم يكن مطلوبًا."
+msgstr ""
+"حصّل ePays المبلغ من العميل للدفعة %(payment)s (المعاملة %(reference)s)، لكن"
+" أودو لم يتمكن من تسجيلها. يواصل أودو قراءتها: تحقق من السبب، واسترد المبلغ "
+"عبر ePays إذا لم يكن مطلوبًا."
 
 #. module: payment_epays
 #. odoo-python
@@ -1278,15 +1315,6 @@ msgstr ""
 "إضافة عنوان IP هذا إلى ترخيصك."
 
 #. module: payment_epays
-#: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_charge_refused
-msgid ""
-"ePays took this money and Odoo did not record it. It never will: refund it on "
-"ePays if it is not needed."
-msgstr ""
-"خصم ePays هذا المبلغ ولم يسجّله Odoo، ولن يسجّله أبدًا. ردّه عبر ePays إذا لم "
-"تكن بحاجة إليه."
-
-#. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_review_needed
 msgid ""
 "ePays took money that does not match the documents. No new payment can be "
@@ -1294,6 +1322,15 @@ msgid ""
 msgstr ""
 "خصم ePays مبلغًا لا يطابق المستندات. لا يمكن إجراء دفعة جديدة عليها حتى "
 "يراجعها التاجر."
+
+#. module: payment_epays
+#: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_charge_refused
+msgid ""
+"ePays took this money and Odoo did not record it. It never will: refund it "
+"on ePays if it is not needed."
+msgstr ""
+"خصم ePays هذا المبلغ ولم يسجّله Odoo، ولن يسجّله أبدًا. ردّه عبر ePays إذا "
+"لم تكن بحاجة إليه."
 
 #. module: payment_epays
 #: model:ir.actions.server,name:payment_epays.cron_epays_poll_pending_ir_actions_server
@@ -1323,6 +1360,16 @@ msgstr "معرّف API أو المفتاح الرئيسي لـ API غير صحي
 #: code:addons/payment_epays/models/payment_provider.py:0
 msgid "the API credentials are missing or cannot be read"
 msgstr "بيانات اعتماد واجهة API مفقودة أو تتعذّر قراءتها"
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"the Sandbox API ID and the Sandbox API master key are required in this mode:"
+" the production ones are never sent to another server."
+msgstr ""
+"معرّف API لبيئة الاختبار والمفتاح الرئيسي لـ API لبيئة الاختبار مطلوبان في "
+"هذا الوضع: لا تُرسل بيانات اعتماد الإنتاج إلى خادم آخر أبدًا."
 
 #. module: payment_epays
 #. odoo-python

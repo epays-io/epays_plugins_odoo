@@ -2,6 +2,55 @@
 
 Each version is for Odoo 18.0. Update notes are in [README.md](README.md#version-history).
 
+## 18.0.1.0.14
+
+Fixes from a security review of 18.0.1.0.13. The review found no way to pay an order without a
+verified payment, and no way to read a master key.
+
+- The production API ID and master key are sent to the production server only. Sandbox and Localhost
+  mode sent them to their own server when the sandbox pair was incomplete. Those modes now require
+  the sandbox pair, and *Test connection* says so. The update copies the production pair into the
+  sandbox fields of a provider that was working this way, so it keeps working. Until you replace it
+  with a sandbox pair from ePays, that provider still sends the production key to the server of its
+  mode: its form says so.
+- A payment made on the sandbox or a local server no longer pays an order once the provider's mode
+  is Production. A payment keeps the server it was created on, so a link made before the switch
+  could still be completed with a test card. It is now refused like a payment that does not match:
+  nothing is recorded, the company is told, and the order waits for *Allow a New Payment*.
+- No request is sent to ePays without both credentials of the mode. A pair half filled, or a key
+  that could no longer be read, still sent the API ID with an empty key from the checkout, the
+  return route and the scheduled check.
+- The payment page link stays out of the server log. Odoo's payment module logs the values of the
+  redirect form at INFO level on each click on Pay, and the link with its token was among them:
+  whoever read the log could open a customer's payment page.
+- Starting a payment is limited. An order or invoice starts at most 5 payments a minute in each Odoo
+  process, and gets no new payment while 10 replaced ones can still be paid. Each retry reads every
+  replaced payment, so a script changing the page language on each click made its click N cost N
+  calls, and ePays counts the calls of all the shop's customers together. The customer reads "Too
+  many payments were started for this order. Please try again later." A payment without order or
+  invoice, such as a payment link, is counted by its customer.
+- The return address sent to ePays no longer follows a host name nobody configured. With Odoo's
+  website it was the name the request asked for, and Odoo answers any name its proxy lets through:
+  a request naming another host made ePays send that customer's notification there. The request's
+  address is now used only when its host is the merchant domain, one of its sub-domains, that domain
+  without its `www.`, or an address set in Odoo (`web.base.url`, a website's domain). Otherwise the
+  configured address is used, and a warning is logged. Without a Merchant Domain the domain sent is
+  still the request's, and only ePays's licence check refuses another one: set it.
+- A payment page address that a browser reads differently from Odoo is refused: a backslash, a space
+  or a control character, or a user name before the host. `https://other.example\@api.epays.io/`
+  passed the check of the host, and a browser opens `other.example`. Only ePays could send one.
+- The return route logs a payment id only once its format is checked. A line break in it wrote a
+  false line in the server log. It now finds the payment through an index: every call read the
+  whole table of transactions.
+- A master key is not saved on a server with no encryption key at all: neither
+  `epays_encryption_key` nor Odoo's database secret. The key was then derived from a fixed text.
+  The documentation now asks for a random value of at least 32 characters, and the provider form
+  warns about a configured key that is shorter.
+- An administrator of one company no longer sees the order and invoice numbers of another company's
+  unanswered payment requests.
+- CI: the workflow's token is read-only, actions and lint hooks are named by commit, the gitleaks
+  image by digest, and pre-commit by version.
+
 ## 18.0.1.0.13
 
 - *Sync from ePays* finds Samsung Pay on every ePays server. Each server numbered this gateway type

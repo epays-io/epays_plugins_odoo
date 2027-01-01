@@ -132,8 +132,8 @@ How to use it
 =============
 
 1. **Get your ePays details** (see *ePays onboarding* below): the API ID and API master key, a
-   sandbox pair if ePays gives you one, and a licence listing your shop domain and the public IP
-   address of your Odoo server.
+   sandbox pair if you will test on the ePays sandbox, and a licence listing your shop domain and
+   the public IP address of your Odoo server.
 2. **Enter the keys.** As an administrator, open Invoicing (or Website) > Configuration > Payment
    Providers > **ePays**, Credentials tab. Fill in the API ID and API Master Key, the sandbox
    pair, and the Merchant Domain if it differs from your website's. Click **Test connection**: it
@@ -203,8 +203,8 @@ Go to Invoicing (or Website) > Configuration > Payment Providers > **ePays**.
 
 Credentials tab
     * **API ID**, **API Master Key**: required once the provider is not Disabled.
-    * **Sandbox API ID**, **Sandbox API Master Key**: used in Sandbox mode. Leave them empty to
-      use the production pair there too.
+    * **Sandbox API ID**, **Sandbox API Master Key**: required in Sandbox and Localhost mode. The
+      production pair is never sent to another server than production.
     * **Merchant Domain**: the domain registered on your ePays licence. Leave it empty to use the
       domain of the website at payment time.
     * **Mode**: the ePays server that takes the payments. The **API URL** below it shows the
@@ -291,7 +291,11 @@ chose Apple Pay on the ePays page.
 
 Behind a reverse proxy
     Run Odoo with ``proxy_mode = True``. Odoo then builds the return URL sent to ePays with the
-    public https host.
+    public https host. Have the proxy answer only for your own host names: Odoo answers any name
+    it is sent. The return URL follows the address of the customer's request only when its host
+    is the Merchant Domain, one of its sub-domains, that domain without its ``www.``, or an
+    address set in Odoo (``web.base.url``, a website's domain). Otherwise the configured address
+    is used. Set the Merchant Domain: without it, the domain sent to ePays is the request's.
 
 Several companies
     Every company gets its own ePays provider: at installation, at each update of the module, and
@@ -449,7 +453,14 @@ What the addon does:
   within 15 minutes, or 20 for a payment created moments before. If a customer pays in between, the
   charge is refused as above.
 * Calls to ePays use https with certificate checking, on the fixed server of the chosen mode, and
-  never follow a redirect, so the master key is only ever sent to ePays.
+  never follow a redirect, so the master key is only ever sent to ePays. The production key is
+  sent to the production server only: Sandbox and Localhost mode use the sandbox pair alone.
+* A script cannot use up your ePays calls from the checkout: an order or invoice starts at most 5
+  payments a minute, and gets no new payment while 10 replaced ones can still be paid. The customer
+  is asked to try again later. The return route and the status page read a payment at most 5 times
+  a minute. These limits are counted in each Odoo worker.
+* The customer is only ever sent to the https payment page on the ePays server of the mode, and the
+  link to it, which needs no login, is not written to the server log.
 * The API master keys never leave the server. Once saved, a key is shown as ``********`` and is
   never sent to a browser, not even an administrator's: the form, RPC reads and exports never
   return it, and it cannot be searched, grouped or sorted on. To change a key, type the new one
@@ -457,9 +468,13 @@ What the addon does:
   administrators can set the API IDs and keys.
 * The keys are encrypted in the database and can only be saved over HTTPS. Set your own encryption
   key with ``epays_encryption_key`` in ``odoo.conf``, or the ``EPAYS_ENCRYPTION_KEY`` environment
-  variable. Without one, Odoo's database secret is used, which is in the same database: only your
-  own key protects them from a full copy of the database. If the key changes, the stored keys can no
-  longer be read: the provider form says so, payments stop, and you enter them again.
+  variable: a random value of at least 32 characters, e.g. the output of
+  ``python3 -c "import secrets; print(secrets.token_urlsafe(32))"``. It is not stretched, so a
+  short or guessable one does not protect the keys, and the provider form warns about one under
+  32 characters. Without one, Odoo's database secret is used, which is in the same database: only
+  your own key protects them from a full copy of the database. On a server with neither, a master
+  key cannot be saved. If the key changes, the stored keys can no longer be read: the provider
+  form says so, payments stop, and you enter them again.
 * To rotate the encryption key: set the new value, restart Odoo, then open the ePays provider of
   each company and type its master keys again. ePays is not offered between the restart and that
   step, so pick a quiet moment. Stored keys are not re-encrypted for you: the addon never keeps a

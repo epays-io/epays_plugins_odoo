@@ -5,30 +5,37 @@ on:
     branches: ["18.0"]
   pull_request:
 
+# The jobs only read the repository: a compromised step cannot push, tag or release with the token.
+permissions:
+  contents: read
+
+# An action is named by its commit: a tag can be moved to other code. The gitleaks image is named
+# by its digest for the same reason. The odoo and postgres images follow their tag on purpose: the
+# tests must run on the Odoo 18.0 build merchants install, and hold no secret.
 jobs:
   lint:
     name: Lint (pre-commit)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Run the pre-commit hooks
         run: |
-          pip install pre-commit
+          pip install pre-commit==4.7.0
           pre-commit run --all-files --show-diff-on-failure
 
   secrets:
     name: Secrets (gitleaks)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0  # A key removed in a later commit is still in the history.
       - name: Scan the repository and its history
         run: |
-          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 \
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             detect --source=/repo --no-banner --redact
 
   test:
@@ -60,7 +67,7 @@ jobs:
       image: odoo:18
       options: --user root
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: addons
       - name: Run the addon tests

@@ -75,6 +75,9 @@ SECRET_MASK = '********'
 SECRET_PREFIX = 'epays1:'
 ENCRYPTION_KEY_OPTION = 'epays_encryption_key'
 ENCRYPTION_KEY_VARIABLE = 'EPAYS_ENCRYPTION_KEY'
+# A configured encryption key is hashed once, not stretched: a shorter one can be guessed from a
+# database dump, so the provider form warns about it.
+ENCRYPTION_KEY_MIN_LENGTH = 32
 
 # The only currency ePays takes payments in (ISO 4217). A payment in another currency is converted
 # to it with Odoo's exchange rate before it is sent to ePays.
@@ -229,6 +232,15 @@ LATE_CHARGE_WINDOW = timedelta(hours=2)
 # so that a script cannot keep Odoo's workers and ePays's rate limit busy.
 FETCH_LIMIT = 5
 FETCH_LIMIT_WINDOW = 60
+# Starting a payment is a public route too: each click on Pay makes Odoo call ePays, which counts
+# the calls of all the shop's customers together, by the address of the server. At most this many
+# starts for the same documents in this many seconds, a start that fails included.
+START_LIMIT = 5
+START_LIMIT_WINDOW = 60
+# A retry reads every replaced payment that can still be paid, so that their number decides how many
+# calls one click costs. With this many on the documents, no new payment is created: the customer
+# waits for their links to expire.
+OPEN_ATTEMPT_LIMIT = 10
 # What ePays accepts as a payment id: anything else in a public request is not one of its payments.
 PAYMENT_ID_PATTERN = r'^[A-Za-z0-9_-]{1,64}$'
 # A payment request ePays answered too late may still have created the payment: the scheduled check

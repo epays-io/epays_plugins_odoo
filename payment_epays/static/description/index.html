@@ -94,7 +94,7 @@
     <p>Ask ePays for:</p>
     <ul>
         <li>your merchant <strong>API ID</strong> and <strong>API master key</strong>, and a
-            sandbox pair if ePays gives you one;</li>
+            sandbox pair if you will test on the ePays sandbox;</li>
         <li>your licence to list your <strong>shop domain</strong> (for example
             <code>shop.example.com</code>) and the <strong>public IP address of your Odoo
             server</strong>;</li>
@@ -110,7 +110,8 @@
     <ul>
         <li><strong>API ID</strong> and <strong>API Master Key</strong>: your production keys.</li>
         <li><strong>Sandbox API ID</strong> and <strong>Sandbox API Master Key</strong>: your test
-            keys. Leave them empty to use the production keys for tests too.</li>
+            keys, required in Sandbox mode. The production keys are never sent to another
+            server.</li>
         <li><strong>Merchant Domain</strong>: the domain on your ePays licence. Leave it empty to
             use your website's domain.</li>
         <li><strong>Mode</strong>: the ePays server that takes the payments.</li>

@@ -1066,8 +1066,9 @@ if AccountPaymentCommon is not None:
         def test_disabled_mid_payment_completes_through_the_cron(self):
             tx = self._create_epays_transaction(state='pending')
             self._set_create_date(tx, fields.Datetime.now() - timedelta(minutes=20))
-            # Switched to production meanwhile: the transaction keeps the sandbox.
-            self.provider.write({'state': 'enabled', 'epays_mode': 'production'})
+            # Switched to another test mode meanwhile: the transaction keeps the sandbox. (After a
+            # switch to Production its payment would be refused, S31.)
+            self.provider.write({'state': 'test', 'is_published': False, 'epays_mode': 'localhost'})
             self.provider.state = 'disabled'
             calls = []
             with patch(REQUESTS_PATH, side_effect=self._fake_api(tx, calls)):

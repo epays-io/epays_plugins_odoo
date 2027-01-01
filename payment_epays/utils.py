@@ -6,6 +6,7 @@ import json
 import math
 import re
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -41,6 +42,51 @@ class EpaysApiError(ValidationError):
     @property
     def observed_ip(self):
         return self.details.get('observedIp')
+
+
+PAYMENT_ID_RE = re.compile(const.PAYMENT_ID_PATTERN)
+# What no URL of ePays holds, and a browser reads differently from `urlsplit`: it takes a backslash
+# for a slash, and drops a tab or a line break.
+_UNSAFE_URL_RE = re.compile(r'[\\\s\x00-\x20\x7f]')
+
+
+class Unlogged(str):
+    """ A text that a log does not show: Odoo's payment module logs the values of a redirect form
+    with `pprint`, which prints this mask instead. The text itself is unchanged. """
+    __slots__ = ()
+
+    def __repr__(self):
+        return repr(const.SECRET_MASK)
+
+
+def is_payment_id(value):
+    """ Return whether a value received in a public request has the format of an ePays payment id,
+    after trimming. """
+    return isinstance(value, str) and bool(PAYMENT_ID_RE.match(value.strip()))
+
+
+def get_https_host(url):
+    """ Return the host a browser opens for an https URL, in lower case.
+
+    `urlsplit` and a browser must agree on it: `https://evil.example\\@api.epays.io/` has the host
+    `api.epays.io` for the first and `evil.example` for the second, which reads a backslash as a
+    slash. A URL with a backslash, a space, a control character or a user part is therefore no URL
+    of ePays.
+
+    :param str url: The URL, trimmed.
+    :return: The host, or `None` if the URL is not https or can be read in two ways.
+    :rtype: str|None
+    """
+    if not isinstance(url, str) or not url or _UNSAFE_URL_RE.search(url):
+        return None
+    try:
+        parsed_url = urlsplit(url)
+        host = parsed_url.hostname
+    except ValueError:
+        return None
+    if parsed_url.scheme != 'https' or '@' in parsed_url.netloc or not host:
+        return None
+    return host.lower()
 
 
 def join_references(names, max_length=const.UDF_MAX_LENGTH):
@@ -261,7 +307,13 @@ def is_encrypted(value):
 
 
 def _get_cipher(key_material):
-    """ Return the cipher of a secret key material, derived for this one purpose. """
+    """ Return the cipher of a secret key material, derived for this one purpose.
+
+    :raise ValueError: Without key material: a key derived from nothing would be the same on every
+                       server, and no secret.
+    """
+    if not key_material:
+        raise ValueError("no encryption key")
     digest = hashlib.sha256(f'payment_epays|{key_material}'.encode()).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
 
@@ -273,6 +325,7 @@ def encrypt_secret(plain, key_material):
     :param str key_material: The secret the encryption key is derived from.
     :return: The stored value.
     :rtype: str
+    :raise ValueError: Without key material.
     """
     return const.SECRET_PREFIX + _get_cipher(key_material).encrypt(plain.encode()).decode()
 
@@ -285,7 +338,8 @@ def decrypt_secret(stored, key_material):
 
     :param str stored: The stored value.
     :param str key_material: The secret the encryption key is derived from.
-    :return: The master key, or `None` if it cannot be decrypted (the secret changed).
+    :return: The master key, or `None` if it cannot be decrypted (the secret changed, or there
+             is none).
     :rtype: str|None
     """
     if not is_encrypted(stored):

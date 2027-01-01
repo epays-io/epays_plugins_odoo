@@ -20,6 +20,33 @@ invoice paid from its portal link (charged in BHD), a payment request answered t
 orphan voided. What remains is shipping it, the ePays-side release steps below, and real payment
 methods.
 
+## Security review (18.0.1.0.14)
+
+A security review of 18.0.1.0.13 on 2027-01-01 found nine gaps, none of which let an order be paid
+without a verified payment or showed a master key. 18.0.1.0.14 fixes them (see `CHANGELOG.md` and
+*Known gaps* in `CHECKLIST_ODOO.md`). Left:
+
+- [ ] **End to end**: the fixes ran in the unit tests and in an upgrade from 18.0.1.0.13, not in a
+      browser. `e2e/docker/configure.py` now fills the sandbox pair in both modes, as Localhost no
+      longer takes the production pair: run `npm test` once before the release.
+- [ ] **The production key in Sandbox mode, to decide for both platforms.** WooCommerce 1.0.4 has
+      the same limit on starting payments and the same redirect check, with tests of the same
+      names, but only its Localhost mode stopped using the production pair: its Sandbox mode still
+      falls back on it. Either WooCommerce follows S21 as `CLAUDE.md` states it, with an upgrade
+      step, or the addon goes back to the fallback for Sandbox mode.
+- [ ] **CI on GitHub**: the workflow has not run with the pinned actions yet.
+- [ ] **The limits are per Odoo process, and per payment or order**, not per shop. A visitor with
+      many unfinished payments can have each read 5 times a minute, which together can reach what
+      ePays allows the shop. One budget per database needs a counter that every worker reads.
+- [ ] **The Merchant Domain left empty**, to decide: the domain and return address sent then follow
+      the request's host, and only ePays's licence check refuses another one. Using the configured
+      address instead breaks a shop whose `web.base.url` is stale. A warning on the provider form
+      asking for the Merchant Domain is the smaller step.
+- [ ] **Not changed, by choice**: a master key written to the database in clear (by SQL) is used
+      without a warning; and the refusal of a key over plain HTTP accepts `X-Forwarded-Proto: https`
+      whatever `proxy_mode` is, as a proxy that ends TLS without `proxy_mode` is common and the
+      header can only be forged by the administrator who is saving the key.
+
 ## Review fixes from WooCommerce (18.0.1.0.8)
 
 The plugin's last review changed shared payment logic, so each fix was checked against the addon.

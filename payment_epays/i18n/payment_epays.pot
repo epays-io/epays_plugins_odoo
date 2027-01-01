@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 18.0-20261112\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 12:08+0000\n"
-"PO-Revision-Date: 2026-12-29 12:08+0000\n"
+"POT-Creation-Date: 2027-01-01 13:30+0000\n"
+"PO-Revision-Date: 2027-01-01 13:30+0000\n"
 "Last-Translator: \n"
 "Language-Team: \n"
 "MIME-Version: 1.0\n"
@@ -200,6 +200,7 @@ msgstr ""
 
 #. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__company_id
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__company_id
 msgid "Company"
 msgstr ""
 
@@ -359,16 +360,6 @@ msgstr ""
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__write_date
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__write_date
 msgid "Last Updated on"
-msgstr ""
-
-#. module: payment_epays
-#: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
-msgid "Leave empty to use the production API ID"
-msgstr ""
-
-#. module: payment_epays
-#: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
-msgid "Leave empty to use the production master key"
 msgstr ""
 
 #. module: payment_epays
@@ -636,12 +627,6 @@ msgid "The %s contains spaces or line breaks. Copy it again from ePays."
 msgstr ""
 
 #. module: payment_epays
-#. odoo-python
-#: code:addons/payment_epays/models/payment_provider.py:0
-msgid "The API ID and the API master key are required."
-msgstr ""
-
-#. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_api_id
 msgid "The API ID of the ePays merchant, used in production."
 msgstr ""
@@ -649,8 +634,8 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_sandbox_api_id
 msgid ""
-"The API ID used in Sandbox and Localhost mode. Leave empty to use the "
-"production API ID."
+"The API ID used in Sandbox and Localhost mode. The production API ID is "
+"never sent to those servers."
 msgstr ""
 
 #. module: payment_epays
@@ -663,8 +648,8 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_sandbox_master_key
 msgid ""
-"The API master key used in Sandbox and Localhost mode. Leave empty to use "
-"the production master key. Once saved, it is never shown again."
+"The API master key used in Sandbox and Localhost mode. The production master"
+" key is never sent to those servers. Once saved, it is never shown again."
 msgstr ""
 
 #. module: payment_epays
@@ -720,7 +705,16 @@ msgid ""
 "The ePays server that takes the payments. Production takes real payments and"
 " is the only mode allowed when the provider is Enabled. Sandbox and "
 "Localhost (an ePays API running on this server, for development) send test "
-"payments with the sandbox credentials."
+"payments with the sandbox credentials, which they require."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"The encryption key of this server (epays_encryption_key) has fewer than "
+"%(length)s characters, so it can be guessed from a copy of the database. Set"
+" a random one of at least that length, then enter the master keys again."
 msgstr ""
 
 #. module: payment_epays
@@ -779,6 +773,14 @@ msgid ""
 msgstr ""
 
 #. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"The master key cannot be stored: this server has no encryption key. Set "
+"epays_encryption_key in the Odoo configuration file."
+msgstr ""
+
+#. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_unapplied_reported
 msgid ""
 "The merchant was told that ePays charged this payment and Odoo could not "
@@ -812,6 +814,15 @@ msgstr ""
 msgid ""
 "The sales order numbers sent to ePays in udf2, checked again when the "
 "payment completes."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"The sandbox credentials are the production ones, so the production master "
+"key is sent to the server of this mode. Replace them with a sandbox pair "
+"from ePays."
 msgstr ""
 
 #. module: payment_epays
@@ -877,6 +888,12 @@ msgstr ""
 msgid ""
 "This server's public IP address is %s. Your ePays licence already allows it:"
 " the connection works."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_transaction.py:0
+msgid "Too many payments were started for this order. Please try again later."
 msgstr ""
 
 #. module: payment_epays
@@ -1224,6 +1241,14 @@ msgstr ""
 #. odoo-python
 #: code:addons/payment_epays/models/payment_provider.py:0
 msgid "the API credentials are missing or cannot be read"
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"the Sandbox API ID and the Sandbox API master key are required in this mode:"
+" the production ones are never sent to another server."
 msgstr ""
 
 #. module: payment_epays

@@ -8,4 +8,11 @@
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
 
+    <!-- So do the payment requests ePays answered too late: they name its orders and invoices. -->
+    <record id="payment_epays_unanswered_request_company_rule" model="ir.rule">
+        <field name="name">ePays unanswered payment request: multi-company</field>
+        <field name="model_id" ref="model_payment_epays_unanswered_request"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
 </odoo>

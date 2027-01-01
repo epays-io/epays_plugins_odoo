@@ -41,9 +41,11 @@ class EpaysController(http.Controller):
         :param dict data: The notification data (only `paymentId`).
         :return: The redirection to the payment status page.
         """
+        # Checked before it is logged: a line break in it would write a false line in the log.
+        payment_id = epays_utils.get_notified_payment_id(data)
         _logger.info(
-            "handling redirection from ePays for payment %.64s",
-            epays_utils.get_notified_payment_id(data),
+            "handling redirection from ePays for payment %s",
+            payment_id.strip() if epays_utils.is_payment_id(payment_id) else "with a malformed id",
         )
         _logger.debug("notification data:\n%s", pprint.pformat(data))
         if environment:

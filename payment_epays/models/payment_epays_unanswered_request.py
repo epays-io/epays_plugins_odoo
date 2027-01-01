@@ -42,6 +42,7 @@ class PaymentEpaysUnansweredRequest(models.Model):
     provider_id = fields.Many2one(
         string="Provider", comodel_name='payment.provider', required=True, ondelete='cascade',
     )
+    company_id = fields.Many2one(related='provider_id.company_id', store=True, index=True)
     environment = fields.Selection(selection=const.ENVIRONMENTS, required=True)
     merchant_domain = fields.Char()
     udf2 = fields.Char(string="Order References")

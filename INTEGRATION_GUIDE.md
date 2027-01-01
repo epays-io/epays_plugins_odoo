@@ -191,18 +191,23 @@ section 7.
 |---|---|---|---|
 | API ID | Text | Yes | The production pair, with the master key |
 | API Master Key | Password | Yes | See *Master key fields* below |
-| Sandbox API ID | Text | No | The sandbox pair, with the sandbox key. Used in Sandbox and Localhost modes |
-| Sandbox API Master Key | Password | No | See *Master key fields* below |
+| Sandbox API ID | Text | In Sandbox and Localhost modes | The sandbox pair, with the sandbox key. The only pair those modes send |
+| Sandbox API Master Key | Password | In Sandbox and Localhost modes | See *Master key fields* below |
 | Mode | Choice | Yes | Production (default), Sandbox or Localhost. Sets the API URL and which credentials are used, and is stored on every payment |
 | Test connection | Button | | See below |
 
-The sandbox fields work as a pair. Outside Production, they are used only when both are filled in.
-Otherwise the production pair is used, with `testMode` still true.
+Each pair goes to its own server. Production sends the production pair; Sandbox and Localhost send
+the sandbox pair, and nothing when it is incomplete. **Never fall back on the production pair
+there**: the sandbox is not protected as production is, and Localhost is whatever answers on that
+machine. A plugin that used to fall back copies the production pair into the sandbox fields once,
+when it updates, for the sites that relied on it.
 
 **Master key fields**
 
 - Never show a stored key. The field stays empty or shows `********`, and saving the mask keeps the key.
-- Store it encrypted, with the prefix `epays1:`.
+- Store it encrypted, with the prefix `epays1:`. The encryption key comes from the server's
+  configuration: ask for a random value of at least 32 characters, and refuse to store a master key
+  when there is no key material at all. Never derive the key from an empty or fixed value.
 - Refuse a key sent over plain HTTP, except in Localhost mode.
 - If a stored key can no longer be read, warn the admin. Do not fall back on the other key.
 
@@ -377,7 +382,7 @@ curl -sS --max-time 30 -X POST "$EPAYS_URL/api/v2/Payments" \
 | `amount` | Yes | Up to 9999999999 | The charge, with 3 decimals. Send a string so that no precision is lost |
 | `currency` | Yes | | `BHD` |
 | `description` | Yes | 255 | "Order N" in the payment language |
-| `notifyUrl` | Yes | 250 | Public URL of your return route, with the environment in it. No quotes or `<>`. An address that does not resolve publicly gets `INVALID_NOTIFY_URL` |
+| `notifyUrl` | Yes | 250 | Public URL of your return route, with the environment in it. No quotes or `<>`. An address that does not resolve publicly gets `INVALID_NOTIFY_URL`. Build it from the site's configured address, not from the `Host` header of the customer's request, which anyone can set |
 | `merchantUrl` | Yes | | The site's address |
 | `merchantDomain` | No | | The shop's domain, recorded on the payment |
 | `testMode` | No | | Default `false`. Send `true` for anything but production |
@@ -461,7 +466,11 @@ existing pending payment for the same references, with 200.
 
 ### After the response
 
-1. Check that `redirect` is HTTPS on the API's host. Refuse it otherwise.
+1. Check that `redirect` is HTTPS on the API's host. Refuse it otherwise, and refuse first an
+   address with a backslash, a space or control character, or a user name before the host: your
+   URL parser and the customer's browser do not read those the same way
+   (`https://other.example\@api.epays.io/` has the API's host for PHP and Python, and opens
+   `other.example` in a browser).
 2. Store the values below. Nothing goes in the session: the callback has none.
 3. Redirect the customer to `redirect`.
 
@@ -525,7 +534,9 @@ a scheduled job as the safety net.
 6.  Limit reads: at most 5 a minute per payment
 7.  GET /api/v2/Payments/{paymentId}
 8.  Map the status
-9.  If completed, verify the amount, currency, udf2 and udf3 against what was stored
+9.  If completed, verify the amount, currency, udf2 and udf3 against what was stored, and that
+    the payment's environment is Production if the mode is now Production: a link created on a
+    test server before the switch can still be completed with a test card
 10. Update the order
 11. Acknowledge (section 4)
 12. Redirect to a page chosen from the order, never from the request
@@ -536,6 +547,9 @@ replaced payment follows section 6 from step 9.
 
 For the read limit, keep a counter per payment that resets after 60 seconds, in a store shared between
 your workers if you have one. The limit stops a script from using up your ePays rate limit.
+
+Log nothing from the request before step 1: a line break in a `paymentId` writes a false line in
+your log.
 
 ### Where the customer lands
 
@@ -712,9 +726,16 @@ gets 404.
 A customer may press Back and pay again. **An order must never have two payable links.** A declined
 link stays payable on ePays, so it counts as open.
 
+Starting a payment is a public route that calls ePays, so limit it as you limit reads (section 3):
+at most 5 starts a minute per order, counted before any ePays call and whether or not the start
+succeeds, and no new payment while 10 replaced ones can still be paid, as each retry reads them all.
+Over either limit, ask the customer to try again later; do not void anything.
+
 Run this before creating any payment, while holding the order's lock:
 
 ```text
+if the order started 5 payments in the last minute: "try again later", stop
+
 if the order is paid: show its confirmation, stop
 
 for each replaced payment whose link would still be open:
@@ -729,11 +750,14 @@ read the current payment, if there is one:
     pending:
         unchanged and at least 5 minutes left:   reuse its link, stop
         at the bank and its link is live:        "still being confirmed", stop
-        otherwise:                               void it
-    failed or unknown:                           void it
+        otherwise:                               void it (*)
+    failed or unknown:                           void it (*)
     cancelled, expired, voided or refunded:      apply it, and carry on
 
-create a new payment (section 2)
+create a new payment (section 2) (*)
+
+(*) not when the replaced payments read above, and the one about to be voided, are 10 or more:
+    "try again later", stop, before the void
 ```
 
 **Unchanged** means the amount, currency, gateway and language are what a new payment would send.
