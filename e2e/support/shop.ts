@@ -143,7 +143,18 @@ export class Shop {
     this.sql(`UPDATE payment_transaction SET epays_expires_at = date_trunc('second', now() AT TIME ZONE 'UTC') + interval '${minutes} minutes' WHERE id = ${tx.id}`);
   }
 
-  /** Odoo's log since `since` (an ISO date), for what the customer does not see. */
+  /**
+   * The time of the shop's log, as the start of what `logSince` and `callsSince` read. Docker stamps
+   * a log line with its own clock, which is not this computer's: in Docker Desktop the VM's clock
+   * can be a second off and is corrected while a test runs, so a time taken here would leave out the
+   * first lines, or not, from one read to the next.
+   */
+  now(): string {
+    const clock = spawnSync('docker', ['exec', this.container, 'date', '-u', '+%Y-%m-%dT%H:%M:%S.%3NZ'], { encoding: 'utf8' });
+    return clock.status === 0 ? clock.stdout.trim() : new Date().toISOString();
+  }
+
+  /** Odoo's log since `since` (from `now`), for what the customer does not see. */
   logSince(since: string): string {
     // Odoo logs to stderr.
     const result = spawnSync('docker', ['logs', '--since', since, this.container], { encoding: 'utf8' });

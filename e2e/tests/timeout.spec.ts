@@ -6,7 +6,7 @@ import { approvedCard, payByCard } from '../support/epays';
 
 test('@card a payment request answered too late: the next click pays, the scheduler voids the orphan', async ({ shop, page, baseURL }) => {
   const orderId = await shop.cartOnPaymentStep();
-  const since = new Date().toISOString();
+  const since = shop.now();
 
   shop.holdAnswers();
   const first = await shop.clickPay(90_000);
@@ -37,7 +37,7 @@ test('@card a payment request answered too late: the next click pays, the schedu
 
 test('@v18.0.1.0.3 the live failure: every click after a timed-out request gets 409', async ({ shop }) => {
   await shop.cartOnPaymentStep();
-  const since = new Date().toISOString();
+  const since = shop.now();
 
   shop.holdAnswers();
   expect((await shop.clickPay(90_000)).to, 'the first click times out').toBe('error');

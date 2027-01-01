@@ -12,7 +12,7 @@ for (const atBank of [false, true]) {
     await shop.rpc('sale.order', 'action_cancel', [[orderId]]);
     shop.makeOlder(tx);
 
-    const since = new Date().toISOString();
+    const since = shop.now();
     await shop.runScheduledCheck();
     expect(shop.callsSince(since)).toContain(`DELETE /${tx.provider_reference}`);
     expect((await shop.orderState(orderId)).txs[0]).toMatchObject({ state: 'cancel', epays_at_bank: atBank });
@@ -28,7 +28,7 @@ test('S24 the void of a cancelled order is refused while its customer pays, then
   expect((await shop.orderState(orderId)).txs[0].state, 'refused: not cancelled').not.toBe('cancel');
 
   shop.epaysAnswersTruly(tx.provider_reference);
-  const since = new Date().toISOString();
+  const since = shop.now();
   await shop.runScheduledCheck();
   expect(shop.callsSince(since)).toContain(`DELETE /${tx.provider_reference}`);
   expect((await shop.orderState(orderId)).txs[0].state).toBe('cancel');

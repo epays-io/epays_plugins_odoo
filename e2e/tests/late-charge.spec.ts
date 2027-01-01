@@ -24,7 +24,7 @@ async function expectMerchantTold(shop: Shop, orderId: number, tx: Tx, text: str
 
 test('S11 a voided payment charged late pays the order, and the other payment is voided', async ({ shop }) => {
   const { orderId, first, second } = await shop.replacePayment();
-  const since = new Date().toISOString();
+  const since = shop.now();
   await chargeLate(shop, first);
 
   const { order, txs } = await shop.orderState(orderId);
@@ -36,7 +36,7 @@ test('S11 a voided payment charged late pays the order, and the other payment is
 test('S7 an order settled while another payment is at the bank: voided later by the scheduled check', async ({ shop }) => {
   const { orderId, first, second } = await shop.replacePayment();
   shop.epaysReports(second.provider_reference, AT_BANK);
-  const since = new Date().toISOString();
+  const since = shop.now();
   await chargeLate(shop, first);
   expect((await shop.orderState(orderId)).order.state).toBe('sale');
   expect(shop.callsSince(since), 'not voided at the bank').not.toContain(`DELETE /${second.provider_reference}`);
@@ -71,7 +71,7 @@ test('S12, S25 a late charge for a smaller cart is held, until the merchant allo
   const { orderId, tx: first } = await shop.startPayment();
   expect((await shop.payAgainWithMore()).to).toBe('epays');
   const [, second] = (await shop.orderState(orderId)).txs;
-  const since = new Date().toISOString();
+  const since = shop.now();
   await chargeLate(shop, first);
 
   let { order, txs } = await shop.orderState(orderId);
@@ -108,7 +108,7 @@ test('S12, S25 a late charge for a smaller cart is held, until the merchant allo
 test('S13, S16 a second charge on a paid order is refused, reported, and not acknowledged', async ({ shop, page }) => {
   const { orderId, first, second } = await shop.replacePayment();
   shop.epaysReports(second.provider_reference, COMPLETED);
-  const since = new Date().toISOString();
+  const since = shop.now();
   await page.goto(shop.returnURL(second.provider_reference));
   await page.waitForURL(/\/shop\/confirmation/, { timeout: 60_000 });
   await chargeLate(shop, first);
@@ -131,7 +131,7 @@ test('S13, S16 a second charge on a paid order is refused, reported, and not ack
 test('S14 a payment that does not match the order: not paid, everyone told, new payments blocked', async ({ shop, page }) => {
   const { orderId, tx } = await shop.startPayment();
   shop.epaysReports(tx.provider_reference, { ...COMPLETED, amount: '1.000' });
-  const since = new Date().toISOString();
+  const since = shop.now();
   await page.goto(shop.returnURL(tx.provider_reference));
   await page.waitForURL(/\/shop\/payment/, { timeout: 60_000 });
   await expect(page.locator('.o_epays_failure')).toContainText(CONTACT_US);
@@ -143,6 +143,26 @@ test('S14 a payment that does not match the order: not paid, everyone told, new 
   expect(await shop.payAgain()).toMatchObject({ to: 'error', text: expect.stringContaining(CONTACT_US) });
   await shop.clickOnTransaction(tx, 'Allow a New Payment');
   expect((await shop.payAgain()).to).toBe('epays');
+});
+
+test('S31 a payment made on a test server does not pay the order once the shop is in Production mode', async ({ shop, page }) => {
+  const id = (await shop.rpc<number[]>('payment.provider', 'search', [[['code', '=', 'epays'], ['state', '!=', 'disabled']]]))[0];
+  const [{ epays_mode }] = await shop.rpc('payment.provider', 'read', [[id], ['epays_mode']]);
+  const { orderId, tx } = await shop.startPayment();
+  shop.epaysReports(tx.provider_reference, COMPLETED);
+  const since = shop.now();
+  try {
+    // The link was created before the switch: it is still read where it was created.
+    await shop.rpc('payment.provider', 'write', [[id], { epays_mode: 'production' }]);
+    await shop.notify(tx.provider_reference);
+    const { order, txs } = await shop.orderState(orderId);
+    expect(order.state, 'nothing recorded').toBe('draft');
+    expect(txs[0]).toMatchObject({ state: 'error', epays_charge_refused: true, epays_review_needed: true });
+    await expectMerchantTold(shop, orderId, tx, 'which does not match these documents', since);
+  } finally {
+    await page.goto('/web/health');
+    await shop.rpc('payment.provider', 'write', [[id], { epays_mode }]);
+  }
 });
 
 test('S15 the order total went down after the payment was created: the charge above it is held', async ({ shop }) => {
@@ -168,7 +188,7 @@ test('S16 a declined payment is acknowledged; a refunded one, or one voided afte
   ] as const) {
     await shop.cancelOpenCarts();
     const { orderId, tx } = await shop.startPayment();
-    const since = new Date().toISOString();
+    const since = shop.now();
     await chargeLate(shop, tx, details);
     const { order, txs } = await shop.orderState(orderId);
     expect([order.state, txs[0].state], details.status).toEqual(['draft', state]);
@@ -216,7 +236,7 @@ test('S29 a completed payment another module refuses is read again, and reported
       code: "raise UserError('refused by another module')",
     }]],
   }]]);
-  const since = new Date().toISOString();
+  const since = shop.now();
   try {
     shop.makeOlder(tx);
     await chargeLate(shop, tx);

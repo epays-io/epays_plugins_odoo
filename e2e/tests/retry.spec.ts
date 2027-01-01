@@ -25,7 +25,7 @@ test('S5 back from the ePays page, change the cart, then Pay again: the old link
   const orderId = await shop.cartOnPaymentStep();
   expect((await shop.clickPay()).to).toBe('epays');
   const first = paymentPage(page.url());
-  const since = new Date().toISOString();
+  const since = shop.now();
 
   await page.goBack();
   await page.waitForURL(/\/shop\/payment/);
@@ -51,7 +51,7 @@ test('S1 the payment is at the bank: its page is reused if nothing changed, else
   expect((await shop.payAgain()).to).toBe('epays');
   expect(paymentPage(page.url()), 'the same ePays payment').toBe(first);
 
-  const since = new Date().toISOString();
+  const since = shop.now();
   expect(errorOf(await shop.payAgainWithMore())).toContain(STILL_CONFIRMING);
   expect(shop.callsSince(since).filter(call => !call.startsWith('GET')), 'nothing voided or created').toEqual([]);
   expect((await shop.orderState(orderId)).txs.map(t => t.state)).toEqual(['cancel', 'draft']);
@@ -61,7 +61,7 @@ test('S2 a replaced payment is at the bank: no new payment, and nothing is voide
   const { orderId, first } = await shop.replacePayment();
   shop.epaysReports(first.provider_reference, AT_BANK);
 
-  const since = new Date().toISOString();
+  const since = shop.now();
   expect(errorOf(await shop.payAgainWithMore())).toContain(STILL_CONFIRMING);
   expect(shop.callsSince(since).filter(call => !call.startsWith('GET'))).toEqual([]);
   expect((await shop.orderState(orderId)).txs.map(t => t.state)).toEqual(['cancel', 'draft']);
@@ -71,7 +71,7 @@ test('S3 a replaced payment has completed: no new payment, and the scheduled che
   const { orderId, first } = await shop.replacePayment();
   shop.epaysReports(first.provider_reference, COMPLETED);
 
-  const since = new Date().toISOString();
+  const since = shop.now();
   expect(errorOf(await shop.payAgain())).toContain('This order has already been paid');
   expect(shop.callsSince(since)).not.toContain('POST ');
 
@@ -87,7 +87,7 @@ test('S5 under 5 minutes left on the link: it is voided and a new payment create
   const first = paymentPage(page.url());
   shop.setLinkMinutes(tx, 4);
 
-  const since = new Date().toISOString();
+  const since = shop.now();
   expect((await shop.payAgain()).to).toBe('epays');
   expect(paymentPage(page.url())).not.toBe(first);
   const calls = shop.callsSince(since);
@@ -104,7 +104,7 @@ for (const [became, details, message] of [
     const { orderId, tx } = await shop.startPayment();
     shop.epaysAnswers(tx.provider_reference, { void: { status: 409, code: 'PAYMENT_NOT_VOIDABLE', details } });
 
-    const since = new Date().toISOString();
+    const since = shop.now();
     expect(errorOf(await shop.payAgainWithMore())).toContain(message);
     const read = `GET /${tx.provider_reference}`;
     const calls = shop.callsSince(since);
@@ -118,7 +118,7 @@ test('S24 the void is refused while the customer may be paying: no connection er
   const { orderId, tx } = await shop.startPayment();
   shop.epaysAnswers(tx.provider_reference, { void: { status: 409, code: 'PAYMENT_IN_FLIGHT', details: AT_BANK } });
 
-  const since = new Date().toISOString();
+  const since = shop.now();
   const refused = errorOf(await shop.payAgainWithMore());
   expect(refused).toContain(STILL_CONFIRMING);
   expect(refused).not.toContain('Could not establish the connection');
@@ -143,7 +143,7 @@ test('S26 a declined payment is paid again on its link: the customer waits, and 
   await page.waitForURL(/\/shop\/payment/, { timeout: 90_000 });
   await expect(page.locator('.o_epays_failure')).toContainText('Insufficient funds');
   shop.epaysReports(tx.provider_reference, { ...DECLINED, inFlight: true });
-  const since = new Date().toISOString();
+  const since = shop.now();
   expect(errorOf(await shop.payAgain())).toContain(STILL_CONFIRMING);
   expect(shop.callsSince(since).filter(call => !call.startsWith('GET'))).toEqual([]);
 

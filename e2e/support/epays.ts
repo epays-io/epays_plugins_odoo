@@ -6,8 +6,10 @@ export interface Card { number: string; month: string; year: string; cvv?: strin
 
 // MPGS test cards: expiry 01/39 approves, 05/39 declines. Its test merchant blocks a card that pays
 // too often in a short time, so the tests take turns, starting from a different card each minute and
-// in each worker: workers started together would all pay with the same card.
-const CARDS = ['5123450000000008', '4508750015741019', '2223000000000007', '4012000033330026'];
+// in each worker: workers started together would all pay with the same card. `EPAYS_E2E_CARDS`
+// (comma separated) replaces the list, e.g. to leave a card to another suite running on this merchant.
+const CARDS = process.env.EPAYS_E2E_CARDS?.split(',').map(card => card.trim()).filter(Boolean)
+  ?? ['5123450000000008', '4508750015741019', '2223000000000007', '4012000033330026'];
 let turn = Math.floor(Date.now() / 60_000) + Number(process.env.TEST_PARALLEL_INDEX ?? 0);
 export const approvedCard = (): Card => ({ number: CARDS[turn++ % CARDS.length], month: '01', year: '39' });
 export const declinedCard = (): Card => ({ number: CARDS[turn++ % CARDS.length], month: '05', year: '39' });

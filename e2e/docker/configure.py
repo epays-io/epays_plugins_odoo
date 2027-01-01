@@ -26,26 +26,25 @@ if company.currency_id != bhd and not odoo_env['res.currency.rate'].search(
     })
 
 # Unpublished: only internal users, like the admin, see the provider (Localhost mode cannot be
-# published). The production pair is required whatever the mode, and outside production the addon
-# uses the sandbox pair once both are filled in: the test merchant goes in the production pair, and
-# in the sandbox pair too in Sandbox mode; Localhost mode empties the sandbox pair.
+# published). Sandbox and Localhost use the sandbox pair alone, so the test merchant goes there.
+# The production pair is required whatever the mode and is never sent here: it is not a merchant's,
+# as the provider warns while the two pairs are the same.
 provider = odoo_env['payment.provider'].search(
     [('code', '=', 'epays'), ('company_id', '=', company.id)]
 )
 provider.ensure_one()
 mode = os.environ['E2E_EPAYS_MODE']
 api_id, master_key = os.environ['E2E_EPAYS_API_ID'], os.environ['E2E_EPAYS_MASTER_KEY']
-sandbox = mode == 'sandbox'
 provider.write({
     'state': 'test',
     'is_published': False,
     'epays_mode': mode,
     'epays_merchant_domain': os.environ['E2E_EPAYS_DOMAIN'],
     'epays_link_expiry': 60,
-    'epays_api_id': api_id,
-    'epays_master_key': master_key,
-    'epays_sandbox_api_id': api_id if sandbox else False,
-    'epays_sandbox_master_key': master_key if sandbox else False,
+    'epays_api_id': 'e2e-no-production-merchant',
+    'epays_master_key': 'e2e-no-production-key',
+    'epays_sandbox_api_id': api_id,
+    'epays_sandbox_master_key': master_key,
 })
 epays_method = odoo_env['payment.method'].search([('code', '=', 'epays')], limit=1)
 epays_method.active = True

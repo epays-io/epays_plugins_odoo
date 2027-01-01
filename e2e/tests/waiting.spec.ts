@@ -4,7 +4,7 @@ import { AT_BANK, COMPLETED } from '../support/shop';
 
 test('S17 the return route reads ePays at most 5 times a minute, and never for a malformed id', async ({ shop, baseURL }) => {
   const { tx } = await shop.startPayment();
-  const since = new Date().toISOString();
+  const since = shop.now();
   for (let i = 0; i < 8; i++) expect((await shop.notify(tx.provider_reference)).status).toBe(303);
   const reads = () => shop.callsSince(since).filter(call => call === `GET /${tx.provider_reference}`).length;
   expect(reads()).toBe(5);
@@ -13,7 +13,7 @@ test('S17 the return route reads ePays at most 5 times a minute, and never for a
   await shop.clickOnTransaction(tx, 'Check ePays Status');
   expect(reads()).toBe(6);
 
-  const before = new Date().toISOString();
+  const before = shop.now();
   const route = `/payment/epays/return/${shop.api.mode}`;
   for (const url of [
     `${route}?paymentId=1%2F..%2F2`, `${route}?paymentId=${'9'.repeat(65)}`,
@@ -26,7 +26,7 @@ test('S17 the return route reads ePays at most 5 times a minute, and never for a
 
 test('S18 the waiting page reads ePays, and moves on once the payment completes', async ({ shop, page }) => {
   const { orderId, tx } = await shop.startPayment();
-  const since = new Date().toISOString();
+  const since = shop.now();
   await page.goto(shop.returnURL(tx.provider_reference));
   await expect(page).toHaveURL(/\/payment\/status/);
   // The return read it once; the page's polls read it again.
