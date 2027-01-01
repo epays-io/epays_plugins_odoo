@@ -647,9 +647,9 @@ ePays's unacknowledged list is the merchant's to-do list.
 
 ### 3.16 Merchant tools
 
-- [ ] **Warnings on the settings page (S22):** unreadable key, an encryption key under 32
-      characters, Sandbox or Localhost mode without the Sandbox pair, sandbox shown to customers, no
-      exchange rate, rates over 7 days old.
+- [ ] **Warnings on the settings page (S22):** unreadable key, a key stored without
+      encryption, an encryption key under 32 characters, Sandbox or Localhost mode without the
+      Sandbox pair, sandbox shown to customers, no exchange rate, rates over 7 days old.
 - [ ] **Admin status check (S19):** reads the current and all replaced payments, at any age, with no
       read limit, and reports the result.
 - [ ] Attempt details are visible on the document: status, environment, charged amount, rate, gateway
@@ -762,7 +762,7 @@ Each row needs a test named after the scenario, with this outcome. The test name
 | S19 | Admin status check | Reads the current and all replaced payments, at any age | |
 | S20 | Request content | Same fields; `lineItems` only when they add up to the fils; description "Order N" in the payment language | |
 | S21 | Master key handling | Encrypted with prefix `epays1:`; refused over plain HTTP; an unreadable key warns the admin and never falls back to another key; the production pair is sent to the production server only: Sandbox and Localhost use the Sandbox pair, and without it the gateway is not offered and the settings say why; an empty encryption key is no key | |
-| S22 | Admin warnings | Unreadable key, an encryption key under 32 characters, Sandbox or Localhost mode without the Sandbox pair, sandbox shown to customers, no exchange rate, rates over 7 days old | |
+| S22 | Admin warnings | Unreadable key, a key stored without encryption, an encryption key under 32 characters, Sandbox or Localhost mode without the Sandbox pair, sandbox shown to customers, no exchange rate, rates over 7 days old | |
 | S23 | Gateway sync | Follows `nextCursor`, up to 10 pages | |
 | S24 | Void refused while the customer may be paying | Not reported as a connection failure, no second payment, void retried once ePays allows it | |
 | S25 | Merchant releases a refused payment | Answers that refusal only: a later one holds again, and other payments are still read before a new one. Not offered when the document expects nothing | |

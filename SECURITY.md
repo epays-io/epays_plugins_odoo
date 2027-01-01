@@ -14,7 +14,9 @@ to reproduce, and the impact. Do not open a public issue. We answer within five 
   - Amount, currency and the order and invoice numbers must match. A refunded or unrecognised status
     never completes an order, nor does a payment made on a test server once the mode is Production.
 - **The master keys:**
-  - are stored encrypted (Fernet, prefix `epays1:`), with a key derived for this one purpose;
+  - are stored encrypted (Fernet, prefix `epays1:`), with a key derived for this one purpose. A
+    key written to the database directly, without encryption, is reported on the provider form
+    and encrypted by the scheduled check;
   - never reach a browser: reads return `********`, and saving the mask keeps the stored key;
   - cannot be searched, grouped, sorted or exported;
   - never appear in a log or an error message;

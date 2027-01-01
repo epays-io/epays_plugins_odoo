@@ -333,8 +333,9 @@ def encrypt_secret(plain, key_material):
 def decrypt_secret(stored, key_material):
     """ Decrypt a stored master key.
 
-    A value that is not encrypted was stored before the addon encrypted the keys, and is returned
-    as it is: a failed migration must not stop the payments.
+    A value that is not encrypted was written to the database directly, and is returned as it is:
+    refusing it would stop the payments. The provider form warns about it and the scheduled check
+    encrypts it (`_epays_encrypt_clear_secrets`).
 
     :param str stored: The stored value.
     :param str key_material: The secret the encryption key is derived from.

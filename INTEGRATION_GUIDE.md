@@ -211,6 +211,8 @@ modes, and the settings say why.
   when there is no key material at all. Never derive the key from an empty or fixed value.
 - Refuse a key sent over plain HTTP, except in Localhost mode.
 - If a stored key can no longer be read, warn the admin. Do not fall back on the other key.
+- If a stored key is not in the encrypted format, warn the admin or encrypt it. Do not use it
+  silently.
 
 **Test connection**
 

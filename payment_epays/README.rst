@@ -480,7 +480,9 @@ What the addon does:
   32 characters. Without one, Odoo's database secret is used, which is in the same database: only
   your own key protects them from a full copy of the database. On a server with neither, a master
   key cannot be saved. If the key changes, the stored keys can no longer be read: the provider
-  form says so, payments stop, and you enter them again.
+  form says so, payments stop, and you enter them again. A key written to the database directly,
+  without encryption, still works: the provider form warns about it, and the scheduled check
+  encrypts it at its next run.
 * To rotate the encryption key: set the new value, restart Odoo, then open the ePays provider of
   each company and type its master keys again. ePays is not offered between the restart and that
   step, so pick a quiet moment. Stored keys are not re-encrypted for you: the addon never keeps a

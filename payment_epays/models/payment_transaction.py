@@ -2202,11 +2202,16 @@ class PaymentTransaction(models.Model):
         Its requests to ePays count towards the scheduled check's share of the shop's call budget
         (S32): when that is used up, the payments not read yet wait for the next run.
 
+        It first encrypts a master key found stored without encryption: nothing else runs for every
+        provider without a request of a customer.
+
         :return: None
         """
         caller = {const.CALLER_CONTEXT_KEY: 'scheduler'}
         self = self.with_context(**caller)  # noqa: PLW0642 - as Odoo sets a context.
         self.env['payment.epays.call.count']._epays_forget_old_minutes()
+        if self.env['payment.provider']._epays_encrypt_clear_secrets():
+            self.env.cr.commit()  # Not held, with its lock on the provider, while ePays answers.
         self._cron_epays_poll()
         self.env['payment.epays.unanswered.request']._cron_void_orphan_payments(
             self._epays_get_cron_deadline(const.CRON_STEP_SHARE)

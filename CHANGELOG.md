@@ -57,6 +57,10 @@ verified payment, and no way to read a master key.
   `epays_encryption_key` nor Odoo's database secret. The key was then derived from a fixed text.
   The documentation now asks for a random value of at least 32 characters, and the provider form
   warns about a configured key that is shorter.
+- A master key found in the database without encryption is no longer used silently. The addon only
+  ever stores encrypted keys, so such a key was written to the database directly, and a copy of the
+  database showed it. The provider form now warns about it, and the scheduled check encrypts it in
+  place at its next run, with a line in the server log that names the field, never the key.
 - An administrator of one company no longer sees the order and invoice numbers of another company's
   unanswered payment requests.
 - CI: the workflow's token is read-only, actions and lint hooks are named by commit, the gitleaks

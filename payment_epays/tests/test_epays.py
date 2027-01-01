@@ -18,7 +18,7 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.modules import neutralize
 from odoo.modules.migration import load_script
 from odoo.tests import tagged
-from odoo.tools import config, file_path, is_html_empty, mute_logger
+from odoo.tools import SQL, config, file_path, is_html_empty, mute_logger
 
 from odoo.addons.payment.const import REPORT_REASONS_MAPPING
 from odoo.addons.payment.controllers.post_processing import PaymentPostProcessing
@@ -1794,16 +1794,79 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
             self.provider._epays_get_credentials('production'), ('prod-api-id', 'a-new-master-key')
         )
 
-    def test_a_master_key_stored_before_encryption_still_works(self):
-        """ A failed migration must not stop the payments. """
+    def _store_in_clear(self, field_name, value):
+        """ Write a master key as SQL would: the addon itself only writes ciphertext. """
+        self.provider.flush_recordset()
         self.env.cr.execute(
-            "UPDATE payment_provider SET epays_master_key = 'plain-key' WHERE id = %s",
-            (self.provider.id,),
+            SQL("UPDATE payment_provider SET %s = %s WHERE id = %s",
+                SQL.identifier(field_name), value, self.provider.id)
         )
         self.provider.invalidate_recordset()
+
+    def _get_stored(self, field_name):
+        self.provider.flush_recordset()
+        self.env.cr.execute(
+            SQL("SELECT %s FROM payment_provider WHERE id = %s",
+                SQL.identifier(field_name), self.provider.id)
+        )
+        return self.env.cr.fetchone()[0]
+
+    def test_a_master_key_stored_in_clear_still_works(self):
+        """ Refusing it would stop the payments. """
+        self._store_in_clear('epays_master_key', 'plain-key')
         self.assertEqual(
             self.provider._epays_get_credentials('production'), ('prod-api-id', 'plain-key')
         )
+
+    def test_s22_the_admin_is_warned_about_a_master_key_stored_in_clear(self):
+        """ S22: a key written to the database directly is not used silently. """
+        self.provider.write({'state': 'test', 'is_published': False})
+        self.assertEqual(self._provider_warnings(), [])
+        self._store_in_clear('epays_sandbox_master_key', 'plain-key')
+        warnings = self._provider_warnings()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("stored without encryption", warnings[0])
+        self.assertNotIn('plain-key', warnings[0])
+
+        self.provider.write({'epays_sandbox_master_key': 'plain-key'})
+        self.assertEqual(self._provider_warnings(), [], "Entered again, it is encrypted.")
+
+    def test_s21_the_scheduled_check_encrypts_a_master_key_stored_in_clear(self):
+        """ S21: the database only holds ciphertext, also of a key the addon did not write. """
+        encrypted_before = self._get_stored('epays_master_key')
+        self._store_in_clear('epays_sandbox_master_key', 'plain-key')
+        with self.assertLogs(PROVIDER_LOGGER, level='WARNING') as log_catcher:
+            self._run_cron(lambda *args, **kwargs: {'status': 'Pending'})
+        self.assertEqual(len(log_catcher.output), 1)
+        self.assertIn('epays_sandbox_master_key', log_catcher.output[0])
+        self.assertNotIn('plain-key', log_catcher.output[0])
+
+        stored = self._get_stored('epays_sandbox_master_key')
+        self.assertTrue(stored.startswith(const.SECRET_PREFIX))
+        self.assertNotIn('plain-key', stored)
+        self.provider.invalidate_recordset()
+        self.assertEqual(
+            self.provider._epays_get_credentials('sandbox'), ('sandbox-api-id', 'plain-key')
+        )
+        self.assertEqual(
+            self._get_stored('epays_master_key'), encrypted_before,
+            "A key that is encrypted is left as it is.",
+        )
+        self.assertFalse(
+            self.env['payment.provider']._epays_encrypt_clear_secrets(),
+            "Nothing is left to encrypt.",
+        )
+
+    def test_s21_a_master_key_in_clear_is_kept_without_an_encryption_key(self):
+        """ S21: no key is derived from nothing. The key stays as it is, and the log says so. """
+        self._store_in_clear('epays_master_key', 'plain-key')
+        Provider = type(self.provider)
+        with patch.object(Provider, '_epays_get_key_material', return_value=''), \
+                self.assertLogs(PROVIDER_LOGGER, level='WARNING') as log_catcher:
+            self.assertFalse(self.env['payment.provider']._epays_encrypt_clear_secrets())
+        self.assertIn("no encryption key", log_catcher.output[0])
+        self.assertNotIn('plain-key', log_catcher.output[0])
+        self.assertEqual(self._get_stored('epays_master_key'), 'plain-key')
 
     def test_s21_a_master_key_that_cannot_be_read_is_never_replaced_by_another(self):
         """ S21: a sandbox request does not send the production key. """

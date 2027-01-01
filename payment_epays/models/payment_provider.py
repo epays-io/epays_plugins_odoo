@@ -12,7 +12,7 @@ import requests
 from odoo import Command, _, api, fields, models, release
 from odoo.exceptions import AccessError, ValidationError
 from odoo.http import request
-from odoo.tools import config
+from odoo.tools import SQL, config
 
 from odoo.addons.payment import utils as payment_utils
 from odoo.addons.payment.const import REPORT_REASONS_MAPPING
@@ -191,11 +191,7 @@ class PaymentProvider(models.Model):
                 "ePays is not offered to customers: %(reason)s",
                 reason=self._epays_get_missing_credentials_message(environment),
             ))
-        if any(self.sudo()._epays_read_secret(name) is None for name in const.SECRET_FIELDS):
-            warnings.append(_(
-                "A stored master key can no longer be read, because the encryption key changed. "
-                "Enter it again."
-            ))
+        warnings += self._epays_get_stored_key_warnings()
         if self.epays_mode != 'production' and self._epays_sends_production_pair():
             warnings.append(_(
                 "The sandbox credentials are the production ones, so the production master key is "
@@ -225,6 +221,33 @@ class PaymentProvider(models.Model):
             warnings.append(_(
                 "The exchange rate to %(charged)s is more than a week old. It is still used: "
                 "update it if it changed.", charged=const.CHARGE_CURRENCY,
+            ))
+        return warnings
+
+    def _epays_get_stored_key_warnings(self):
+        """ Return the warnings about the master keys as they are stored.
+
+        Note: self.ensure_one()
+
+        :return: The warnings.
+        :rtype: list[str]
+        """
+        self.ensure_one()
+        provider = self.sudo()
+        warnings = []
+        if any(provider._epays_read_secret(name) is None for name in const.SECRET_FIELDS):
+            warnings.append(_(
+                "A stored master key can no longer be read, because the encryption key changed. "
+                "Enter it again."
+            ))
+        # The addon only writes ciphertext: this one was written to the database directly.
+        if any(
+            provider[name] and not epays_utils.is_encrypted(provider[name])
+            for name in const.SECRET_FIELDS
+        ):
+            warnings.append(_(
+                "A master key is stored without encryption, so a copy of the database shows it. "
+                "Enter it again: it is then stored encrypted."
             ))
         return warnings
 
@@ -292,6 +315,47 @@ class PaymentProvider(models.Model):
                 "The master key cannot be stored: this server has no encryption key. Set "
                 "epays_encryption_key in the Odoo configuration file."
             )) from None
+
+    @api.model
+    def _epays_encrypt_clear_secrets(self):
+        """ Encrypt, in place, the master keys found stored without encryption.
+
+        The addon only ever writes ciphertext, so such a key was written to the database directly.
+        It is still used, as refusing it would stop the payments, but not silently: the provider
+        form warns about it, and the scheduled check calls this. The log names the field, never
+        its value.
+
+        :return: Whether a key was encrypted, for the caller to commit it.
+        :rtype: bool
+        """
+        key_material = self._epays_get_key_material()
+        has_encrypted = False
+        for provider in self.sudo().search([('code', '=', 'epays')]):
+            for field_name in const.SECRET_FIELDS:
+                value = provider[field_name]
+                if not value or epays_utils.is_encrypted(value):
+                    continue
+                try:
+                    encrypted = epays_utils.encrypt_secret(value, key_material)
+                except ValueError:
+                    _logger.warning(
+                        "ePays: %s of provider %s is stored without encryption, and this server "
+                        "has no encryption key to encrypt it with.", field_name, provider.id,
+                    )
+                    continue
+                # Only the value that was read: a key saved meanwhile is not put back.
+                column = SQL.identifier(field_name)
+                self.env.cr.execute(SQL(
+                    "UPDATE payment_provider SET %s = %s WHERE id = %s AND %s = %s",
+                    column, encrypted, provider.id, column, value,
+                ))
+                provider.invalidate_recordset([field_name])
+                has_encrypted = True
+                _logger.warning(
+                    "ePays: %s of provider %s was stored without encryption. It is encrypted now.",
+                    field_name, provider.id,
+                )
+        return has_encrypted
 
     @api.model
     def _epays_check_credential_format(self, field_name, value):

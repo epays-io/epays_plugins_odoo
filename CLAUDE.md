@@ -214,7 +214,8 @@ early for other providers.
   read them with `_epays_read_secret`, never as field values. The key is `epays_encryption_key` in
   `odoo.conf` or `EPAYS_ENCRYPTION_KEY`, else `database.secret`. An unreadable key is no key: it must
   not fall back on another one, and no key material at all is an error (`_epays_encrypt_secret`), never
-  a key derived from an empty value.
+  a key derived from an empty value. A key without the prefix was written by SQL: it is used, the
+  form warns, and the cron encrypts it (`_epays_encrypt_clear_secrets`).
 - **The production pair goes to the production server only** (`_epays_get_credentials`): Sandbox and
   Localhost use the sandbox pair alone, with no fallback, and nothing copies the production pair
   there: without its pair a mode is not offered, and the form says why. `migrations/18.0.1.0.14`
@@ -263,7 +264,7 @@ is made in both, with a test named after its scenario in both. Refunds are out o
 | S19 | Admin status check | Reads the current and all replaced payments, at any age |
 | S20 | Request content | Same fields; `lineItems` only when they add up to the fils; description "Order N" in the payment language |
 | S21 | Master key handling | Encrypted with prefix `epays1:`; refused over plain HTTP; an unreadable key warns the admin and never falls back to another key; the production pair is sent to the production server only: Sandbox and Localhost use the Sandbox pair, and without it the gateway is not offered and the settings say why; an empty encryption key is no key |
-| S22 | Admin warnings | Unreadable key, an encryption key under 32 characters, Sandbox or Localhost mode without the Sandbox pair, sandbox shown to customers, no exchange rate, rates over 7 days old |
+| S22 | Admin warnings | Unreadable key, a key stored without encryption, an encryption key under 32 characters, Sandbox or Localhost mode without the Sandbox pair, sandbox shown to customers, no exchange rate, rates over 7 days old |
 | S23 | Gateway sync | Follows `nextCursor`, up to 10 pages |
 | S24 | Void refused while the customer may be paying | Not reported as a connection failure, no second payment, void retried once ePays allows it |
 | S25 | Merchant releases a refused payment | Answers that refusal only: a later one holds again, and other payments are still read before a new one. Not offered when the document expects nothing |
@@ -296,6 +297,9 @@ undone pickings and invoices.
 - S21: WooCommerce always has key material (the site's salts), so it ignores an empty encryption
   key and warns; Odoo has none without `epays_encryption_key` or `database.secret`, and then
   refuses to store a master key.
+- S22, a master key stored without encryption: Odoo uses it until the scheduled check has
+  encrypted it; WooCommerce does not use it until then (within 15 minutes, or at once when the
+  settings are saved).
 - S32: Odoo counts in a table written in its own short transaction, WooCommerce in one option row.
   Odoo voids a cancelled order's link in its scheduler (S8), so that void waits for the next run
   once the scheduler's 90 calls of the minute are used; WooCommerce's cancellation voids at once and

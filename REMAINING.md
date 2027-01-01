@@ -37,10 +37,13 @@ no production pair. Left:
 - [ ] **The S8 void under the call budget**: Odoo voids a cancelled order's link in the scheduled
       check, so it waits for the next run when the check used up its 90 calls of the minute. In
       WooCommerce the cancellation itself voids, and is never refused.
-- [ ] **Not changed, by choice**: a master key written to the database in clear (by SQL) is used
-      without a warning; and the refusal of a key over plain HTTP accepts `X-Forwarded-Proto: https`
-      whatever `proxy_mode` is, as a proxy that ends TLS without `proxy_mode` is common and the
-      header can only be forged by the administrator who is saving the key.
+- [ ] **Not changed, by choice**: the refusal of a key over plain HTTP accepts
+      `X-Forwarded-Proto: https` whatever `proxy_mode` is, as a proxy that ends TLS without
+      `proxy_mode` is common and the header can only be forged by the administrator who is saving
+      the key.
+- [ ] **WooCommerce, a key stored in clear**: it already refuses one (read as unreadable, with
+      that warning). To follow there: the warning that names the cause, and the scheduled check
+      that encrypts it (S22, section 3.3 of the checklist).
 
 ## Review fixes from WooCommerce (18.0.1.0.8)
 

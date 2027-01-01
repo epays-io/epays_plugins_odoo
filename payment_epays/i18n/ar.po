@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 18.0-20261112\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:57+0000\n"
+"POT-Creation-Date: 2027-01-01 18:50+0000\n"
 "PO-Revision-Date: 2026-09-26 11:12+0000\n"
 "Last-Translator: \n"
 "Language-Team: Arabic\n"
@@ -63,6 +63,16 @@ msgid ""
 msgstr ""
 "لا يمكن حفظ المفتاح الرئيسي إلا عبر HTTPS، لأنه سيُنقل عبر الشبكة دون تشفير."
 " افتح هذه الصفحة باستخدام https:// واحفظه مرة أخرى."
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"A master key is stored without encryption, so a copy of the database shows "
+"it. Enter it again: it is then stored encrypted."
+msgstr ""
+"يوجد مفتاح رئيسي محفوظ بدون تشفير، فيظهر في أي نسخة من قاعدة البيانات. أدخله"
+" مرة أخرى ليُحفظ مشفّرًا."
 
 #. module: payment_epays
 #. odoo-python

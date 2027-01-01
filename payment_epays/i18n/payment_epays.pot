@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 18.0-20261112\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 15:57+0000\n"
-"PO-Revision-Date: 2027-01-01 15:57+0000\n"
+"POT-Creation-Date: 2027-01-01 18:50+0000\n"
+"PO-Revision-Date: 2027-01-01 18:50+0000\n"
 "Last-Translator: \n"
 "Language-Team: \n"
 "MIME-Version: 1.0\n"
@@ -52,6 +52,14 @@ msgstr ""
 msgid ""
 "A master key can only be saved over HTTPS: it would cross the network in "
 "clear. Open this page with https:// and save it again."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"A master key is stored without encryption, so a copy of the database shows "
+"it. Enter it again: it is then stored encrypted."
 msgstr ""
 
 #. module: payment_epays
