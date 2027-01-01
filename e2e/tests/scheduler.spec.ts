@@ -34,6 +34,22 @@ test('S24 the void of a cancelled order is refused while its customer pays, then
   expect((await shop.orderState(orderId)).txs[0].state).toBe('cancel');
 });
 
+test('S32 the scheduled check stops at its share of the shop\'s calls to ePays, and reads at the next run', async ({ shop }) => {
+  const { tx } = await shop.startPayment();
+  shop.makeOlder(tx);
+  let since = shop.now();
+  try {
+    shop.setCallCount('scheduler', 90);
+    await shop.runScheduledCheck();
+    expect(shop.callsSince(since)).not.toContain(`GET /${tx.provider_reference}`);
+  } finally {
+    shop.clearCallCounts();
+  }
+  since = shop.now();
+  await shop.runScheduledCheck();
+  expect(shop.callsSince(since)).toContain(`GET /${tx.provider_reference}`);
+});
+
 test('S9 how long a replaced payment is watched, and for longer once it is found at the bank', async ({ shop }) => {
   const { orderId, first } = await shop.replacePayment(); // Its link had 3 minutes left.
   const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThan(2 * MINUTE);

@@ -9,7 +9,7 @@ They are not part of the addon: the release zip holds `payment_epays/` alone.
 
 ## What is covered
 
-Every scenario of the parity table in `CLAUDE.md` (S1 to S31), each named in the title of its test:
+Every scenario of the parity table in `CLAUDE.md` (S1 to S32), each named in the title of its test:
 
 | Test | Covers |
 |---|---|
@@ -17,8 +17,8 @@ Every scenario of the parity table in `CLAUDE.md` (S1 to S31), each named in the
 | `benefit.spec.ts` | BENEFIT debit cards: approved, declined then retried (S4), and the separate Benefit option, cancelled on BENEFIT's page. BENEFIT confirms an approval by calling the ePays server, so approvals run on the sandbox only. Skipped if the merchant has no BENEFIT gateway |
 | `retry.spec.ts` | Pay again on the same order: S1, S2, S3, S5, S6, S24, S26 |
 | `late-charge.spec.ts` | Money ePays took late, twice or for another amount, and its acknowledgement: S7, S10 to S16, S25, S27, S29. A test payment completed after the switch to Production: S31 |
-| `scheduler.spec.ts` | The scheduled check: S8, S9, S24, S30 |
-| `waiting.spec.ts` | The return route and the waiting page: S17, S18 |
+| `scheduler.spec.ts` | The scheduled check: S8, S9, S24, S30, and its share of the shop's call budget (S32) |
+| `waiting.spec.ts` | The return route and the waiting page: S17, S18, and the customers' share of the shop's call budget (S32) |
 | `admin.spec.ts` | What ePays is sent, and the merchant's side: S19 to S23, S28 |
 | `timeout.spec.ts` | A payment request ePays answers too late: the next click reaches the ePays page and pays, and the scheduled check voids the payment ePays created for the first click. Also the live failure of 18.0.1.0.3, where every next click got 409 `IDEMPOTENCY_CONFLICT` |
 

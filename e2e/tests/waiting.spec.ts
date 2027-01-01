@@ -24,6 +24,30 @@ test('S17 the return route reads ePays at most 5 times a minute, and never for a
   expect(calls.filter(call => call.includes(tx.provider_reference) || /\.\.|%2F|9{65}/.test(call))).toEqual([]);
 });
 
+test('S32 customers stop at their share of the shop\'s calls to ePays; the merchant still reads', async ({ shop }) => {
+  const { tx } = await shop.startPayment();
+  const ours = (calls: string[]) => calls.filter(call => call.startsWith('POST ') || call.includes(tx.provider_reference));
+  const since = shop.now();
+  try {
+    shop.setCallCount('customer', 150);
+    // A read on the return route goes back to the scheduled check.
+    expect((await shop.notify(tx.provider_reference)).status).toBe(303);
+    const outcome = await shop.payAgain();
+    expect(outcome.to === 'error' ? outcome.text : 'sent to ePays')
+      .toContain('Too many payments are being made right now. Please try again in a minute.');
+    expect(ours(shop.callsSince(since)), 'refused before any call').toEqual([]);
+
+    await shop.clickOnTransaction(tx, 'Check ePays Status');
+    expect(ours(shop.callsSince(since))).toEqual([`GET /${tx.provider_reference}`]);
+  } finally {
+    shop.clearCallCounts();
+  }
+  // The next minute: the customer's return is read again.
+  const after = shop.now();
+  expect((await shop.notify(tx.provider_reference)).status).toBe(303);
+  expect(shop.callsSince(after)).toContain(`GET /${tx.provider_reference}`);
+});
+
 test('S18 the waiting page reads ePays, and moves on once the payment completes', async ({ shop, page }) => {
   const { orderId, tx } = await shop.startPayment();
   const since = shop.now();
