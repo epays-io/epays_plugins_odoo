@@ -36,6 +36,12 @@ no production pair. Left:
 - [x] **BENEFIT end to end**: the three debit card tests passed on the sandbox on 2027-01-02, with
       the rest of the suite (12 without cards, 4 with cards; the tests that change ePays's answers
       do not run there). The local test merchant has no active BENEFIT gateway.
+- [x] **18.0.1.0.15 on the sandbox**, on the tag (`fcbf55d`) on 2027-01-02, no failure: 13 tests
+      without cards, among them the S8 void with the scheduler's calls used up, the three BENEFIT
+      debit card tests and the 4 card tests. 29 tests do not run there: the 28 that change ePays's
+      answers, and the refusal of a link without its token, which needs a server that requires it.
+      MPGS's test merchant refused three of the four test cards that evening, after the day's card
+      runs: the card tests passed on `5123450000000008` alone (`EPAYS_E2E_CARDS`).
 - [x] **Upgrade from 18.0.1.0.13**, checked again on the tag on 2027-01-02: a provider in Sandbox
       mode with the production pair only and no Merchant Domain, one with a master key in clear,
       one disabled and one without any payment. No error; the domain comes from the last accepted
