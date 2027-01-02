@@ -296,7 +296,9 @@ Read from `error.details.reason`, and turn each into a clear message for the adm
       encrypted when it is first read: it is not used silently.
 - [ ] Reading a key in any way returns `********`. Saving the mask keeps the stored key.
 - [ ] Inputs are never filled with the key, and it cannot be searched, grouped or exported.
-- [ ] A key sent over plain HTTP is refused, except in Localhost mode.
+- [ ] A key sent over plain HTTP is refused, except in Localhost mode. A proxy's word that the
+      request was HTTPS counts only from a proxy the server was told about: a header alone does
+      not, as whoever sends the request can write it.
 - [ ] A key that cannot be decrypted warns the admin and is treated as no key. It **never** falls back
       on another key, such as production for sandbox.
 - [ ] Keys never reach a browser, a log, an error message or a test fixture. Connection error text is
@@ -567,7 +569,8 @@ The safety net: ePays gives up on a notification after three failed deliveries.
       browser.
 - [ ] Reads a declined attempt until its link expires, as it can be paid again.
 - [ ] Voids links expired by more than 30 minutes.
-- [ ] Voids the open links of cancelled documents, even at the bank (S8), and finishes a cancellation
+- [ ] Voids the open links of cancelled documents, even at the bank (S8), before its other reads and
+      whatever is left of its call budget (S32), and finishes a cancellation
       that was interrupted. It checks the document is still cancelled, as a merchant may have restored
       it.
 - [ ] Reads replaced attempts until their watch ends.

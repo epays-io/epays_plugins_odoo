@@ -86,7 +86,8 @@ early for other providers.
      environment it was created in, and a test card can still complete it.
   4. `_cron_epays_poll_pending` (`data/ir_cron.xml`) polls pending transactions in an age window and
      voids expired links on ePays, and the links of cancelled documents: this addon depends on
-     `payment` alone and cannot extend the cancellation of an order. It reads the oldest first and
+     `payment` alone and cannot extend the cancellation of an order. Those links come first in
+     each run, whatever is left of the scheduler's call budget (`_cron_epays_poll`, S8). It reads the oldest first and
      stops before Odoo's time limit for a job (`const.CRON_MAX_TIME`; a worker's wait of up to 69
      seconds counts towards that limit), as a stopped job starts over:
      the position is kept in `const.CRON_POSITION_PARAM`, and a follow-up run goes on from there. The
@@ -207,6 +208,8 @@ early for other providers.
   `test_the_addon_adds_no_new_column_to_payment_provider` guards this.
   `migrations/18.0.1.0.3/pre-migrate.py` is how the one such column was moved to a parameter and
   dropped.
+- **A master key is refused over plain HTTP** (`_epays_check_secret_transport`). The request's own
+  scheme decides; `X-Forwarded-Proto` counts only with `proxy_mode`, as anyone can send the header.
 - **Master keys never reach the browser**: reads return `const.SECRET_MASK`, writing the mask back
   keeps the stored value, and `_read_format` / `_search` / `_read_group` / `_export_rows` overrides refuse secret
   fields. Keep secrets out of logs (`_redact`).
@@ -301,9 +304,12 @@ undone pickings and invoices.
   encrypted it; WooCommerce does not use it until then (within 15 minutes, or at once when the
   settings are saved).
 - S32: Odoo counts in a table written in its own short transaction, WooCommerce in one option row.
-  Odoo voids a cancelled order's link in its scheduler (S8), so that void waits for the next run
-  once the scheduler's 90 calls of the minute are used; WooCommerce's cancellation voids at once and
-  is never refused.
+  Odoo voids a cancelled order's link in its scheduler (S8): first in each run, counted in the
+  scheduler's 90 calls and never held back by them; WooCommerce's cancellation voids at once and
+  is never refused. A start refused by the budget counts towards the order's 5 starts a minute in
+  Odoo, not in WooCommerce.
+- S21: WooCommerce asks WordPress whether the request is HTTPS (`is_ssl`); Odoo asks the request,
+  and takes a proxy's `X-Forwarded-Proto` only with `proxy_mode`.
 - S25: Odoo also hides the release on paid documents, as they expect no payment.
 - Return route: WooCommerce's redirect carries the order key, so it needs a token of the attempt in
   notifyUrl; Odoo's status page shows the payment of the caller's own session only, and needs none.

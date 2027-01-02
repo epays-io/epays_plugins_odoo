@@ -1,6 +1,6 @@
 # ePays integration checklist: Odoo
 
-`payment_epays` 18.0.1.0.8, filled in on 2026-11-06. This is the filled copy of [PLUGIN_CHECKLIST.md](PLUGIN_CHECKLIST.md), which stays the blank template. A box is ticked only for what was verified. End to end ran alone on tag `18.0.1.0.8` (`a982653`): 102 checks, no failure. The sandbox ran on `6c715d0`, with the same addon code. The real card payment is open because it has not run. A security review of 18.0.1.0.13 on 2027-01-01 found nine gaps, listed under *Known gaps*. 18.0.1.0.14 fixes them: their items in Part 3 and Part 4 are ticked, each with its test. A second review of that version the same day found more, recorded there too. The decisions taken that day on what both left open are in 18.0.1.0.14 as well: a required Merchant Domain, one budget of ePays calls per shop (S32), and no production pair copied by the update. All of it was verified by the unit tests (334 with sales and accounting, 282 with the module alone), by an upgrade from 18.0.1.0.13, and end to end on a local ePays API without the BENEFIT debit cards, whose gateway the test merchant did not have that day.
+`payment_epays` 18.0.1.0.8, filled in on 2026-11-06. This is the filled copy of [PLUGIN_CHECKLIST.md](PLUGIN_CHECKLIST.md), which stays the blank template. A box is ticked only for what was verified. End to end ran alone on tag `18.0.1.0.8` (`a982653`): 102 checks, no failure. The sandbox ran on `6c715d0`, with the same addon code. The real card payment is open because it has not run. A security review of 18.0.1.0.13 on 2027-01-01 found nine gaps, listed under *Known gaps*. 18.0.1.0.14 fixes them: their items in Part 3 and Part 4 are ticked, each with its test. A second review of that version the same day found more, recorded there too. The decisions taken that day on what both left open are in 18.0.1.0.14 as well: a required Merchant Domain, one budget of ePays calls per shop (S32), and no production pair copied by the update. All of it was verified by the unit tests (337 with sales and accounting, 285 with the module alone, on 18.0.1.0.15), by an upgrade from 18.0.1.0.13, and end to end on a local ePays API without the BENEFIT debit cards, whose gateway the test merchant did not have that day.
 
 What every ePays integration must meet before it goes live, whether it is a plugin for a shop platform
 or a custom integration for one site. "Plugin" below means either, unless the table in *What applies to
@@ -304,7 +304,10 @@ Read from `error.details.reason`, and turn each into a clear message for the adm
       *18.0.1.0.14: the provider form warns about it (`test_s22_the_admin_is_warned_about_a_master_key_stored_in_clear`), and the scheduled check encrypts it in place and logs the field, never the key (`test_s21_the_scheduled_check_encrypts_a_master_key_stored_in_clear`). Without key material it is kept and logged (`test_s21_a_master_key_in_clear_is_kept_without_an_encryption_key`). It is still used meanwhile, as refusing it would stop the payments. 18.0.1.0.7 encrypted the stored keys on update, so only a key written by SQL is in clear.*
 - [x] Reading a key in any way returns `********`. Saving the mask keeps the stored key.
 - [x] Inputs are never filled with the key, and it cannot be searched, grouped or exported.
-- [x] A key sent over plain HTTP is refused, except in Localhost mode.
+- [x] A key sent over plain HTTP is refused, except in Localhost mode. A proxy's word that the
+      request was HTTPS counts only from a proxy the server was told about: a header alone does
+      not, as whoever sends the request can write it.
+      *18.0.1.0.15: `X-Forwarded-Proto` counts only with `proxy_mode`; `test_s21_a_master_key_is_refused_over_plain_http`.*
 - [x] A key that cannot be decrypted warns the admin and is treated as no key. It **never** falls back
       on another key, such as production for sandbox.
 - [x] Keys never reach a browser, a log, an error message or a test fixture. Connection error text is
@@ -594,9 +597,11 @@ The safety net: ePays gives up on a notification after three failed deliveries.
       browser.
 - [x] Reads a declined attempt until its link expires, as it can be paid again.
 - [x] Voids links expired by more than 30 minutes.
-- [x] Voids the open links of cancelled documents, even at the bank (S8), and finishes a cancellation
+- [x] Voids the open links of cancelled documents, even at the bank (S8), before its other reads and
+      whatever is left of its call budget (S32), and finishes a cancellation
       that was interrupted. It checks the document is still cancelled, as a merchant may have restored
       it.
+      *18.0.1.0.15: `test_s8_the_link_of_a_cancelled_order_is_voided_before_the_other_reads`, `test_s8_the_link_of_a_cancelled_order_is_voided_whatever_the_call_budget`, `test_s8_the_links_of_cancelled_orders_stop_at_the_time_of_the_run`.*
 - [x] Reads replaced attempts until their watch ends.
 - [x] Cleans up orphans of timed-out requests.
 - [x] One failing attempt does not stop the run.
@@ -817,7 +822,7 @@ Each row needs a test named after the scenario, with this outcome. The test name
 | S5 | Retry with under 5 minutes left on the link | Old link voided, new payment created | `test_s5_a_retry_voids_the_live_attempts_it_cannot_reuse` |
 | S6 | Void refused on retry | Re-read; no second payment unless it turned out paid | `test_s6_a_refused_void_on_an_order_that_was_paid` |
 | S7 | Another payment settles the order | Other attempts voided, except any at the bank; the scheduler voids what stays open, until the watch ends | `test_s7_a_declined_link_is_closed_once_the_order_is_paid`<br>`test_s7_a_held_order_keeps_a_payment_at_the_bank`<br>`test_s24_the_cron_voids_what_a_settled_order_left_open` |
-| S8 | Order or document cancelled with an open link | Link voided on ePays, even at the bank | `test_s8_the_cron_voids_the_link_of_a_cancelled_order` |
+| S8 | Order or document cancelled with an open link | Link voided on ePays, even at the bank | `test_s8_the_cron_voids_the_link_of_a_cancelled_order`<br>`test_s8_the_link_of_a_cancelled_order_is_voided_before_the_other_reads`<br>`test_s8_the_link_of_a_cancelled_order_is_voided_whatever_the_call_budget` |
 | S9 | Replaced payment watched by the scheduler | Until `max(link expiry + 30 min, replaced + 2 h)`; `max(link expiry, replaced) + 3 days` at the bank, also when found there later | `test_s9_a_cancelled_payment_is_watched_as_long_as_its_customer_can_pay_it`<br>`test_s9_a_payment_found_at_the_bank_is_watched_for_longer` |
 | S10 | Callback for a replaced payment | Read at any age; a read that is limited or fails goes back to the scheduler | `test_s10_a_read_that_cannot_run_goes_back_to_the_scheduled_check` |
 | S11 | Late charge that matches what is due now | Order paid with it; other payment voided | `test_s11_a_voided_payment_charged_late_pays_the_order_and_closes_the_replacement` |

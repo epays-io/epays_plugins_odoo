@@ -383,12 +383,16 @@ class PaymentProvider(models.Model):
         if not request or 'localhost' in (vals.get('epays_mode'), *self.mapped('epays_mode')):
             return
         http_request = request.httprequest
-        if http_request.scheme == 'https' or http_request.host.split(':')[0] in const.LOCAL_HOSTS \
-                or http_request.headers.get('X-Forwarded-Proto') == 'https':
+        if http_request.scheme == 'https' or http_request.host.split(':')[0] in const.LOCAL_HOSTS:
+            return
+        # The header is a proxy's word. Without `proxy_mode` no proxy was declared, and whoever
+        # sends the request can write it.
+        if config['proxy_mode'] and http_request.headers.get('X-Forwarded-Proto') == 'https':
             return
         raise ValidationError(_(
             "A master key can only be saved over HTTPS: it would cross the network in clear. Open "
-            "this page with https:// and save it again."
+            "this page with https:// and save it again. Behind a proxy that ends HTTPS, enable "
+            "proxy_mode in the Odoo configuration file."
         ))
 
     @api.model

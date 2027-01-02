@@ -209,7 +209,8 @@ modes, and the settings say why.
 - Store it encrypted, with the prefix `epays1:`. The encryption key comes from the server's
   configuration: ask for a random value of at least 32 characters, and refuse to store a master key
   when there is no key material at all. Never derive the key from an empty or fixed value.
-- Refuse a key sent over plain HTTP, except in Localhost mode.
+- Refuse a key sent over plain HTTP, except in Localhost mode. Take a proxy's word for HTTPS only
+  from a proxy the server was told about, never from a header alone.
 - If a stored key can no longer be read, warn the admin. Do not fall back on the other key.
 - If a stored key is not in the encrypted format, warn the admin or encrypt it. Do not use it
   silently.
