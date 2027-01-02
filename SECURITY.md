@@ -28,7 +28,8 @@ to reproduce, and the impact. Do not open a public issue. We answer within five 
   - are never sent half: without both credentials of the mode, no request leaves;
   - are not saved on a server that has no encryption key at all;
   - can only be changed by Settings administrators, and are refused over plain HTTP outside Localhost
-    mode and a local server;
+    mode and a local server. Behind a proxy, its `X-Forwarded-Proto` header counts only when Odoo
+    runs with `proxy_mode`;
   - are cleared on neutralised copies of the database.
 - **Outbound calls** go only to the fixed ePays URL of the mode, over verified https. Redirects are
   refused, so the key is never resent elsewhere. The only other calls are the public IP services of

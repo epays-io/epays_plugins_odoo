@@ -30,20 +30,24 @@ The decisions taken on 2027-01-01 on what two reviews left open are in 18.0.1.0.
 Merchant Domain is required, the shop has one budget of calls to ePays (S32), and the update copies
 no production pair. Left:
 
-- [ ] **WooCommerce** has to follow: S31, S32 and the S21 rule without a fallback for Sandbox mode
-      are not in 1.0.4. Until then the two plugins differ there.
-- [ ] **BENEFIT end to end**: the three debit card tests did not run on 2027-01-01, as the local
-      test merchant listed no active BENEFIT gateway that day.
-- [ ] **The S8 void under the call budget**: Odoo voids a cancelled order's link in the scheduled
-      check, so it waits for the next run when the check used up its 90 calls of the minute. In
-      WooCommerce the cancellation itself voids, and is never refused.
-- [ ] **Not changed, by choice**: the refusal of a key over plain HTTP accepts
-      `X-Forwarded-Proto: https` whatever `proxy_mode` is, as a proxy that ends TLS without
-      `proxy_mode` is common and the header can only be forged by the administrator who is saving
-      the key.
-- [ ] **WooCommerce, a key stored in clear**: it already refuses one (read as unreadable, with
-      that warning). To follow there: the warning that names the cause, and the scheduled check
-      that encrypts it (S22, section 3.3 of the checklist).
+- [x] **WooCommerce** followed in 1.0.4, merged on 2027-01-02: S31, S32, the S21 rule without a
+      fallback for Sandbox mode, and the warning and scheduled encryption of a master key stored in
+      clear (S22). By its own tests; not checked from this repository.
+- [x] **BENEFIT end to end**: the three debit card tests passed on the sandbox on 2027-01-02, with
+      the rest of the suite (12 without cards, 4 with cards; the tests that change ePays's answers
+      do not run there). The local test merchant has no active BENEFIT gateway.
+- [x] **Upgrade from 18.0.1.0.13**, checked again on the tag on 2027-01-02: a provider in Sandbox
+      mode with the production pair only and no Merchant Domain, one with a master key in clear,
+      one disabled and one without any payment. No error; the domain comes from the last accepted
+      payment, nothing is copied, and the clear key is reported, then encrypted.
+- [x] **The S8 void under the call budget** (18.0.1.0.15): the links of cancelled documents are
+      voided first in each scheduled check, whatever is left of its share of calls. The check still
+      finds them: within 15 minutes, or 20 for a payment under 5 minutes old.
+- [x] **A key over plain HTTP** (18.0.1.0.15): `X-Forwarded-Proto: https` counts only with
+      `proxy_mode`. It was accepted from any request.
+- [ ] **A payment start refused by the call budget** is one of its order's 5 starts a minute in
+      Odoo, not in WooCommerce, which asks the budget first. Odoo's order is deliberate: the start
+      count costs nothing and keeps a script from having the shared count read on every click.
 
 ## Review fixes from WooCommerce (18.0.1.0.8)
 

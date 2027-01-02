@@ -19,6 +19,29 @@ for (const atBank of [false, true]) {
   });
 }
 
+test('S8, S32 the link of a cancelled order is voided first, although the scheduled check used up its calls', async ({ shop }) => {
+  const open = await shop.startPayment();
+  const waiting = open.tx;
+  shop.makeOlder(waiting);
+  await shop.cancelOpenCarts(); // For another order. Then reopen this one: nobody cancelled it.
+  const { orderId, tx } = await shop.startPayment();
+  await shop.rpc('sale.order', 'action_draft', [[open.orderId]]);
+  await shop.rpc('sale.order', 'action_cancel', [[orderId]]);
+  shop.makeOlder(tx);
+
+  const since = shop.now();
+  try {
+    shop.setCallCount('scheduler', 90);
+    await shop.runScheduledCheck();
+    const calls = shop.callsSince(since);
+    expect(calls).toContain(`DELETE /${tx.provider_reference}`);
+    expect(calls, 'the other reads wait for the next minute').not.toContain(`GET /${waiting.provider_reference}`);
+    expect((await shop.orderState(orderId)).txs[0].state).toBe('cancel');
+  } finally {
+    shop.clearCallCounts();
+  }
+});
+
 test('S24 the void of a cancelled order is refused while its customer pays, then retried', async ({ shop }) => {
   const { orderId, tx } = await shop.startPayment();
   shop.epaysAnswers(tx.provider_reference, { details: AT_BANK, void: { status: 409, code: 'PAYMENT_IN_FLIGHT' } });

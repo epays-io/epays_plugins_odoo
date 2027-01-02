@@ -2,6 +2,20 @@
 
 Each version is for Odoo 18.0. Update notes are in [README.md](README.md#version-history).
 
+## 18.0.1.0.15
+
+Two points the security review of 18.0.1.0.13 had left as they were.
+
+- The payment link of a cancelled order or invoice is voided first in each scheduled check, and
+  whatever is left of the check's share of calls to ePays. It waited its turn among the other
+  payments, and for the next run once the 90 calls of the minute were used, while its customer
+  could still pay a document nobody wanted paid. These voids are counted in the check's share, so
+  its other reads stop sooner.
+- A master key sent through a proxy is accepted only when Odoo runs with `proxy_mode`. The
+  `X-Forwarded-Proto: https` header was trusted from any request, and whoever sends a request can
+  write it. Behind a reverse proxy that ends HTTPS, set `proxy_mode = True` in `odoo.conf`, as
+  the installation notes ask: without it a master key is now refused, and the message says so.
+
 ## 18.0.1.0.14
 
 Fixes from a security review of 18.0.1.0.13. The review found no way to pay an order without a

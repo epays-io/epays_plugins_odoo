@@ -1899,8 +1899,21 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         with patch(provider_module, fake_request):
             with self.assertRaises(ValidationError):
                 self.provider.write({'epays_master_key': 'a-new-master-key'})
+            # Whoever sends the request can write the header: it counts from a declared proxy.
             fake_request.httprequest.headers = {'X-Forwarded-Proto': 'https'}
-            self.provider.write({'epays_master_key': 'a-new-master-key'})
+            with patch.dict(config.options, {'proxy_mode': False}), \
+                    self.assertRaises(ValidationError) as error_catcher:
+                self.provider.write({'epays_master_key': 'a-new-master-key'})
+            self.assertIn("proxy_mode", str(error_catcher.exception))
+            self.assertNotIn('a-new-master-key', str(error_catcher.exception))
+            with patch.dict(config.options, {'proxy_mode': True}):
+                self.provider.write({'epays_master_key': 'a-new-master-key'})
+                fake_request.httprequest.headers = {'X-Forwarded-Proto': 'http'}
+                with self.assertRaises(ValidationError):
+                    self.provider.write({'epays_master_key': 'a-new-master-key'})
+            self.assertEqual(
+                self.provider._epays_get_credentials('production')[1], 'a-new-master-key'
+            )
             fake_request.httprequest.headers = {}
             fake_request.httprequest.host = 'localhost:8069'
             self.provider.write({'epays_master_key': 'another-master-key'})
@@ -4094,6 +4107,84 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
                     self.assertEqual(tx.state, 'cancel')
                     self.assertTrue(tx.epays_watch_until, "It can still be charged.")
                     tx.epays_watch_until = False  # Not read by the next row's check.
+
+    def _cancelled_order_and_waiting_payments(self):
+        """ Return the open transaction of a cancelled order, two older ones the scheduled check
+        reads, and a handler that records and counts the calls. """
+        waiting = self._create_waiting_transactions(2)
+        order = self._create_sale_order()
+        tx = self._earlier_attempt(order, state='draft')
+        self._set_create_date(tx, fields.Datetime.now() - timedelta(minutes=10))
+        order._action_cancel()
+        data = self._payment_data(tx, status='Pending', result='', transactionId=None)
+        calls = []
+
+        def handler(provider, method, path, **kwargs):
+            calls.append((method, path.rsplit('/', 1)[1]))
+            provider.env['payment.epays.call.count']._epays_count()  # As the real call does.
+            if not path.endswith(tx.provider_reference):
+                return {'status': 'Pending'}
+            return data if method == 'GET' else {'status': 'Voided'}
+
+        return tx, waiting, calls, handler
+
+    def test_s8_the_link_of_a_cancelled_order_is_voided_before_the_other_reads(self):
+        """ S8: each minute it stays open, its customer can still pay the order. """
+        self._skip_without_sale()
+        tx, waiting, calls, handler = self._cancelled_order_and_waiting_payments()
+        with self._in_one_minute():
+            self._run_cron(handler)
+        self.assertEqual(calls, [
+            ('GET', tx.provider_reference), ('DELETE', tx.provider_reference),
+            *(('GET', reference) for reference in waiting.mapped('provider_reference')),
+        ], "First, although it is the newest, and not read again in the same run.")
+        self.assertEqual(tx.state, 'cancel')
+
+    def test_s8_the_link_of_a_cancelled_order_is_voided_whatever_the_call_budget(self):
+        """ S8, S32: the other reads wait for the scheduled check's share; this void does not, and
+        is counted in it. """
+        self._skip_without_sale()
+        tx, waiting, calls, handler = self._cancelled_order_and_waiting_payments()
+        budget = const.CALL_BUDGETS['scheduler']
+        with self._in_one_minute(), mute_logger(CALL_COUNT_LOGGER):
+            self._set_calls('scheduler', budget)
+            self._run_cron(handler)
+            self.assertEqual(
+                calls, [('GET', tx.provider_reference), ('DELETE', tx.provider_reference)]
+            )
+            self.assertEqual(tx.state, 'cancel')
+            self.assertEqual(self._get_calls('scheduler'), budget + 2)
+            self.assertFalse(self._get_cron_position(), "The other reads start where they were.")
+            self.assertEqual(len(self._get_cron_triggers()), 1, "A follow-up run reads the others.")
+
+        with self._in_one_minute(1001):
+            self._run_cron(handler)
+        self.assertEqual(
+            calls[2:4], [('GET', reference) for reference in waiting.mapped('provider_reference')]
+        )
+
+    def test_s8_the_links_of_cancelled_orders_stop_at_the_time_of_the_run(self):
+        """ S8: Odoo stops a long job, so the links left are the first of the follow-up run. """
+        self._skip_without_sale()
+        txs = self.env['payment.transaction']
+        for _i in range(2):
+            order = self._create_sale_order()
+            tx = self._earlier_attempt(order, state='draft')
+            self._set_create_date(tx, fields.Datetime.now() - timedelta(minutes=10))
+            order._action_cancel()
+            txs |= tx
+        calls = []
+
+        def handler(provider, method, path, **kwargs):
+            calls.append((method, path.rsplit('/', 1)[1]))
+            return {'status': 'Pending'} if method == 'GET' else {'status': 'Voided'}
+
+        with patch.object(const, 'CRON_POLL_SHARE', 0), patch.object(const, 'CRON_STEP_SHARE', 0):
+            self._run_cron(handler)
+            self.assertEqual(txs.mapped('state'), ['cancel', 'draft'])
+            self.assertEqual(len(self._get_cron_triggers()), 1)
+            self._run_cron(handler)
+        self.assertEqual(txs.mapped('state'), ['cancel', 'cancel'])
 
     def _refused_void_handler(self, data):
         """ Return a handler answering GET with the payment and refusing the void. """

@@ -2239,22 +2239,65 @@ class PaymentTransaction(models.Model):
     def _cron_epays_poll(self):
         """ Poll ePays for the transactions whose result is still unknown, oldest first.
 
-        When the time is over, or the scheduled check's share of the shop's call budget is used
-        up, the position is stored and a follow-up run goes on from there: were each run to start
-        over, the same transactions would be left out every time.
+        The links of cancelled documents come first, in every run and whatever is left of the
+        scheduled check's share of the shop's call budget (S8): each minute one stays open, its
+        customer can still pay a document nobody wants paid. Their calls are counted in that
+        share, so the other reads stop sooner.
+
+        When the time is over, or the share is used up, the position is stored and a follow-up run
+        goes on from there: were each run to start over, the same transactions would be left out
+        every time.
 
         :return: None
         """
         deadline = self._epays_get_cron_deadline(const.CRON_POLL_SHARE)
         CallCount = self.env['payment.epays.call.count']
-        if not CallCount._epays_has_budget():  # A run just before this one used it up.
+        domain = self._epays_get_cron_domain()
+        cancelled_txs = self.search(
+            [*domain, ('state', '!=', 'cancel')], order='id',
+        ).filtered(lambda tx: tx._epays_are_documents_cancelled())
+        for index, tx in enumerate(cancelled_txs, start=1):
+            tx._epays_poll_in_cron()
+            if index < len(cancelled_txs) and time.monotonic() >= deadline:
+                self._epays_cron_go_on_later()
+                return
+
+        if not CallCount._epays_has_budget():
+            # Used up by the links above, or by a run just before this one, which planned its own
+            # follow-up run.
+            if cancelled_txs:
+                self._epays_cron_go_on_later()
             return
         ICP = self.env['ir.config_parameter'].sudo()
         stored_position = ICP.get_param(const.CRON_POSITION_PARAM) or ''
         position = int(stored_position) if stored_position.isdecimal() else 0
+        txs_to_poll = self.search(
+            [*domain, ('id', '>', position), ('id', 'not in', cancelled_txs.ids)], order='id',
+        )
+        for index, tx in enumerate(txs_to_poll, start=1):
+            tx._epays_poll_in_cron()
+            is_last = index == len(txs_to_poll)
+            if not is_last and (time.monotonic() >= deadline or not CallCount._epays_has_budget()):
+                _logger.info(
+                    "checked %s ePays payments; the next run checks the other %s",
+                    index, len(txs_to_poll) - index,
+                )
+                self._epays_cron_go_on_later(position=tx.id)
+                return
+
+        if stored_position:  # Every transaction had its turn: the next run starts over.
+            ICP.set_param(const.CRON_POSITION_PARAM, False)
+            self.env.cr.commit()
+
+    @api.model
+    def _epays_get_cron_domain(self):
+        """ Return the domain of the transactions the scheduled check reads.
+
+        :return: The domain.
+        :rtype: list
+        """
         now = fields.Datetime.now()
-        txs_to_poll = self.search([
-            ('id', '>', position),
+        return [
             ('provider_id.code', '=', 'epays'),
             ('provider_reference', '!=', False),
             ('create_date', '<=', now - const.CRON_MIN_AGE),
@@ -2266,49 +2309,55 @@ class PaymentTransaction(models.Model):
             ('epays_expires_at', '>=', now - const.CRON_VOID_GRACE_PERIOD),
             '&', ('state', 'in', ('draft', 'pending', 'error', 'cancel')),
             ('epays_watch_until', '>=', now),
-        ], order='id')
-        for index, tx in enumerate(txs_to_poll, start=1):
-            reference = tx.reference
+        ]
+
+    @api.model
+    def _epays_cron_go_on_later(self, position=None):
+        """ Plan a follow-up run of the scheduled check, and commit.
+
+        :param int position: The id of the last transaction read, for the run to go on after it;
+                             the stored position is kept when there is none.
+        :return: None
+        """
+        if position:
+            self.env['ir.config_parameter'].sudo().set_param(const.CRON_POSITION_PARAM, position)
+        cron = self.env.ref('payment_epays.cron_epays_poll_pending', raise_if_not_found=False)
+        if cron:
+            cron._trigger(at=fields.Datetime.now() + const.CRON_FOLLOW_UP_DELAY)
+        self.env.cr.commit()
+
+    def _epays_poll_in_cron(self):
+        """ Poll the transaction for the scheduled check, and commit: one failing transaction must
+        not stop the others, nor undo what was done for them.
+
+        Note: self.ensure_one()
+
+        :return: None
+        """
+        self.ensure_one()
+        reference = self.reference
+        try:
+            with self.env.cr.savepoint():
+                self._epays_poll()
+            self.env.cr.commit()
+        except psycopg2.OperationalError:
+            self.env.cr.rollback()  # Rollback and try later.
+        except ValidationError as error:
+            _logger.warning(
+                "could not check the ePays payment of transaction %s: %s", reference, error
+            )
+            self.env.cr.rollback()
             try:
-                with self.env.cr.savepoint():
-                    tx._epays_poll()
+                self._epays_record_failed_read()
                 self.env.cr.commit()
             except psycopg2.OperationalError:
-                self.env.cr.rollback()  # Rollback and try later.
-            except ValidationError as error:
-                _logger.warning(
-                    "could not check the ePays payment of transaction %s: %s", reference, error
-                )
-                self.env.cr.rollback()
-                try:
-                    tx._epays_record_failed_read()
-                    self.env.cr.commit()
-                except psycopg2.OperationalError:
-                    self.env.cr.rollback()  # The next run fails on it again.
-            except Exception:  # noqa: BLE001 - one failing transaction must not stop the others.
-                _logger.exception(
-                    "encountered an error while checking the ePays payment of transaction %s",
-                    reference,
-                )
-                self.env.cr.rollback()
-            is_last = index == len(txs_to_poll)
-            if not is_last and (time.monotonic() >= deadline or not CallCount._epays_has_budget()):
-                _logger.info(
-                    "checked %s ePays payments; the next run checks the other %s",
-                    index, len(txs_to_poll) - index,
-                )
-                ICP.set_param(const.CRON_POSITION_PARAM, tx.id)
-                cron = self.env.ref(
-                    'payment_epays.cron_epays_poll_pending', raise_if_not_found=False
-                )
-                if cron:
-                    cron._trigger(at=fields.Datetime.now() + const.CRON_FOLLOW_UP_DELAY)
-                self.env.cr.commit()
-                return
-
-        if stored_position:  # Every transaction had its turn: the next run starts over.
-            ICP.set_param(const.CRON_POSITION_PARAM, False)
-            self.env.cr.commit()
+                self.env.cr.rollback()  # The next run fails on it again.
+        except Exception:  # noqa: BLE001 - one failing transaction must not stop the others.
+            _logger.exception(
+                "encountered an error while checking the ePays payment of transaction %s",
+                reference,
+            )
+            self.env.cr.rollback()
 
     @api.model
     def _cron_epays_post_process(self):

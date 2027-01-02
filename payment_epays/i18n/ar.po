@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 18.0-20261112\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-01 18:50+0000\n"
+"POT-Creation-Date: 2027-01-02 09:27+0000\n"
 "PO-Revision-Date: 2026-09-26 11:12+0000\n"
 "Last-Translator: \n"
 "Language-Team: Arabic\n"
@@ -59,10 +59,12 @@ msgstr ""
 #: code:addons/payment_epays/models/payment_provider.py:0
 msgid ""
 "A master key can only be saved over HTTPS: it would cross the network in "
-"clear. Open this page with https:// and save it again."
+"clear. Open this page with https:// and save it again. Behind a proxy that "
+"ends HTTPS, enable proxy_mode in the Odoo configuration file."
 msgstr ""
 "لا يمكن حفظ المفتاح الرئيسي إلا عبر HTTPS، لأنه سيُنقل عبر الشبكة دون تشفير."
-" افتح هذه الصفحة باستخدام https:// واحفظه مرة أخرى."
+" افتح هذه الصفحة باستخدام https:// واحفظه مرة أخرى. إذا كان Odoo خلف خادم "
+"وسيط ينهي اتصال HTTPS، ففعّل proxy_mode في ملف إعدادات Odoo."
 
 #. module: payment_epays
 #. odoo-python

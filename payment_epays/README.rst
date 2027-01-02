@@ -472,7 +472,9 @@ What the addon does:
   return it, and it cannot be searched, grouped or sorted on. To change a key, type the new one
   over the mask; saving the form without touching it keeps the stored key. Only Settings
   administrators can set the API IDs and keys.
-* The keys are encrypted in the database and can only be saved over HTTPS. Set your own encryption
+* The keys are encrypted in the database and can only be saved over HTTPS. Behind a reverse proxy
+  that ends HTTPS, that needs ``proxy_mode = True``: without it Odoo sees plain HTTP, and does not
+  take a header's word for it. Set your own encryption
   key with ``epays_encryption_key`` in ``odoo.conf``, or the ``EPAYS_ENCRYPTION_KEY`` environment
   variable: a random value of at least 32 characters, e.g. the output of
   ``python3 -c "import secrets; print(secrets.token_urlsafe(32))"``. It is not stretched, so a
