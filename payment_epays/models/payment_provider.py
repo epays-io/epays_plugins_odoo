@@ -12,7 +12,7 @@ import requests
 from odoo import Command, _, api, fields, models, release
 from odoo.exceptions import AccessError, ValidationError
 from odoo.http import request
-from odoo.tools import config
+from odoo.tools import SQL, config
 
 from odoo.addons.payment import utils as payment_utils
 from odoo.addons.payment.const import REPORT_REASONS_MAPPING
@@ -52,30 +52,31 @@ class PaymentProvider(models.Model):
     )
     epays_sandbox_api_id = fields.Char(
         string="Sandbox API ID",
-        help="The API ID used in Sandbox and Localhost mode. Leave empty to use the production "
-             "API ID.",
+        help="The API ID used in Sandbox and Localhost mode. The production API ID is never sent "
+             "to those servers.",
         groups='base.group_system',
         copy=False,
     )
     epays_sandbox_master_key = fields.Char(
         string="Sandbox API Master Key",
-        help="The API master key used in Sandbox and Localhost mode. Leave empty to use the "
-             "production master key. Once saved, it is never shown again.",
+        help="The API master key used in Sandbox and Localhost mode. The production master key "
+             "is never sent to those servers. Once saved, it is never shown again.",
         groups='base.group_system',
         copy=False,
         exportable=False,
     )
     epays_merchant_domain = fields.Char(
         string="Merchant Domain",
-        help="The domain registered on the ePays licence. Leave empty to use the domain of the "
-             "website at payment time.",
+        help="The domain registered on the ePays licence, e.g. shop.example.com. It is required: "
+             "ePays checks it on every request, and customers are returned to this domain, one of "
+             "its sub-domains or an address configured in Odoo only.",
     )
     epays_mode = fields.Selection(
         string="Mode",
         help="The ePays server that takes the payments. Production takes real payments and is the "
              "only mode allowed when the provider is Enabled. Sandbox and Localhost (an ePays API "
              "running on this server, for development) send test payments with the sandbox "
-             "credentials.",
+             "credentials, which they require.",
         selection=const.ENVIRONMENTS,
         default='production',
     )
@@ -174,10 +175,35 @@ class PaymentProvider(models.Model):
         if self.code != 'epays' or self.state == 'disabled':
             return []
         warnings = []
-        if any(self.sudo()._epays_read_secret(name) is None for name in const.SECRET_FIELDS):
+        environment = self._epays_get_environment()
+        if not self._epays_get_merchant_domain():
             warnings.append(_(
-                "A stored master key can no longer be read, because the encryption key changed. "
-                "Enter it again."
+                "ePays is not offered to customers: the Merchant Domain is not set. Enter the "
+                "domain registered on your ePays licence."
+            ))
+        # A key that is there but cannot be read has its own warning, below.
+        api_id_field, key_field = const.CREDENTIAL_FIELDS_BY_ENVIRONMENT.get(
+            environment, const.CREDENTIAL_FIELDS_BY_ENVIRONMENT['sandbox']
+        )
+        provider = self.sudo()
+        if not (provider[api_id_field] or '').strip() or not provider[key_field]:
+            warnings.append(_(
+                "ePays is not offered to customers: %(reason)s",
+                reason=self._epays_get_missing_credentials_message(environment),
+            ))
+        warnings += self._epays_get_stored_key_warnings()
+        if self.epays_mode != 'production' and self._epays_sends_production_pair():
+            warnings.append(_(
+                "The sandbox credentials are the production ones, so the production master key is "
+                "sent to the server of this mode. Replace them with a sandbox pair from ePays."
+            ))
+        own_key = self._epays_get_own_encryption_key()
+        if own_key and len(own_key) < const.ENCRYPTION_KEY_MIN_LENGTH:
+            warnings.append(_(
+                "The encryption key of this server (epays_encryption_key) has fewer than "
+                "%(length)s characters, so it can be guessed from a copy of the database. Set a "
+                "random one of at least that length, then enter the master keys again.",
+                length=const.ENCRYPTION_KEY_MIN_LENGTH,
             ))
         if self.state == 'test' and self.is_published and self.epays_mode == 'sandbox':
             warnings.append(_(
@@ -195,6 +221,33 @@ class PaymentProvider(models.Model):
             warnings.append(_(
                 "The exchange rate to %(charged)s is more than a week old. It is still used: "
                 "update it if it changed.", charged=const.CHARGE_CURRENCY,
+            ))
+        return warnings
+
+    def _epays_get_stored_key_warnings(self):
+        """ Return the warnings about the master keys as they are stored.
+
+        Note: self.ensure_one()
+
+        :return: The warnings.
+        :rtype: list[str]
+        """
+        self.ensure_one()
+        provider = self.sudo()
+        warnings = []
+        if any(provider._epays_read_secret(name) is None for name in const.SECRET_FIELDS):
+            warnings.append(_(
+                "A stored master key can no longer be read, because the encryption key changed. "
+                "Enter it again."
+            ))
+        # The addon only writes ciphertext: this one was written to the database directly.
+        if any(
+            provider[name] and not epays_utils.is_encrypted(provider[name])
+            for name in const.SECRET_FIELDS
+        ):
+            warnings.append(_(
+                "A master key is stored without encryption, so a copy of the database shows it. "
+                "Enter it again: it is then stored encrypted."
             ))
         return warnings
 
@@ -243,9 +296,66 @@ class PaymentProvider(models.Model):
                 if vals[field_name] and field_name in const.SECRET_FIELDS:
                     self._epays_check_credential_format(field_name, vals[field_name])
                     self._epays_check_secret_transport(vals)
-                    vals[field_name] = epays_utils.encrypt_secret(
-                        vals[field_name], self._epays_get_key_material()
+                    vals[field_name] = self._epays_encrypt_secret(vals[field_name])
+
+    @api.model
+    def _epays_encrypt_secret(self, value):
+        """ Encrypt a master key for its column.
+
+        :param str value: The master key.
+        :return: The stored value.
+        :rtype: str
+        :raise ValidationError: If the server has no encryption key: a key derived from nothing
+                                would be the same on every server.
+        """
+        try:
+            return epays_utils.encrypt_secret(value, self._epays_get_key_material())
+        except ValueError:
+            raise ValidationError(_(
+                "The master key cannot be stored: this server has no encryption key. Set "
+                "epays_encryption_key in the Odoo configuration file."
+            )) from None
+
+    @api.model
+    def _epays_encrypt_clear_secrets(self):
+        """ Encrypt, in place, the master keys found stored without encryption.
+
+        The addon only ever writes ciphertext, so such a key was written to the database directly.
+        It is still used, as refusing it would stop the payments, but not silently: the provider
+        form warns about it, and the scheduled check calls this. The log names the field, never
+        its value.
+
+        :return: Whether a key was encrypted, for the caller to commit it.
+        :rtype: bool
+        """
+        key_material = self._epays_get_key_material()
+        has_encrypted = False
+        for provider in self.sudo().search([('code', '=', 'epays')]):
+            for field_name in const.SECRET_FIELDS:
+                value = provider[field_name]
+                if not value or epays_utils.is_encrypted(value):
+                    continue
+                try:
+                    encrypted = epays_utils.encrypt_secret(value, key_material)
+                except ValueError:
+                    _logger.warning(
+                        "ePays: %s of provider %s is stored without encryption, and this server "
+                        "has no encryption key to encrypt it with.", field_name, provider.id,
                     )
+                    continue
+                # Only the value that was read: a key saved meanwhile is not put back.
+                column = SQL.identifier(field_name)
+                self.env.cr.execute(SQL(
+                    "UPDATE payment_provider SET %s = %s WHERE id = %s AND %s = %s",
+                    column, encrypted, provider.id, column, value,
+                ))
+                provider.invalidate_recordset([field_name])
+                has_encrypted = True
+                _logger.warning(
+                    "ePays: %s of provider %s was stored without encryption. It is encrypted now.",
+                    field_name, provider.id,
+                )
+        return has_encrypted
 
     @api.model
     def _epays_check_credential_format(self, field_name, value):
@@ -285,13 +395,24 @@ class PaymentProvider(models.Model):
     def _epays_get_key_material(self):
         """ Return the secret the master keys are encrypted with.
 
-        :return: The encryption key configured on the server, else the database secret.
+        :return: The encryption key configured on the server, else the database secret; empty in a
+                 database that lost its secret, which is no key (see `epays_utils._get_cipher`).
         :rtype: str
         """
         return (
-            config.get(const.ENCRYPTION_KEY_OPTION)
-            or os.environ.get(const.ENCRYPTION_KEY_VARIABLE)
+            self._epays_get_own_encryption_key()
             or self.env['ir.config_parameter'].sudo().get_param('database.secret')
+        )
+
+    @api.model
+    def _epays_get_own_encryption_key(self):
+        """ Return the encryption key the server's administrator configured, if any.
+
+        :return: The value of the configuration option, else of the environment variable.
+        :rtype: str|None
+        """
+        return config.get(const.ENCRYPTION_KEY_OPTION) or os.environ.get(
+            const.ENCRYPTION_KEY_VARIABLE
         )
 
     def _epays_read_secret(self, field_name):
@@ -385,6 +506,17 @@ class PaymentProvider(models.Model):
                     "or set its state to Test."
                 ))
 
+    @api.constrains('state', 'epays_merchant_domain')
+    def _check_epays_merchant_domain(self):
+        """ The merchant domain is what ePays checks against the licence, and what decides where
+        a customer may be returned to. Without it, both would follow the host a request names. """
+        for provider in self.filtered(lambda p: p.code == 'epays'):
+            if provider.state != 'disabled' and not provider._epays_get_merchant_domain():
+                raise ValidationError(_(
+                    "Set the Merchant Domain before enabling ePays: it is the domain registered "
+                    "on your ePays licence."
+                ))
+
     @api.constrains('is_published', 'epays_mode')
     def _check_epays_localhost_not_published(self):
         """ Localhost is the developer's own ePays server: a customer sent there would land on
@@ -410,8 +542,8 @@ class PaymentProvider(models.Model):
         self, company_id, partner_id, amount, currency_id=None, force_tokenization=False,
         is_express_checkout=False, is_validation=False, report=None, **kwargs
     ):
-        """ Override of `payment` to offer ePays only with credentials it can use, and in a currency
-        Odoo can convert to the one ePays charges in. """
+        """ Override of `payment` to offer ePays only with a merchant domain and credentials it can
+        use, and in a currency Odoo can convert to the one ePays charges in. """
         providers = super()._get_compatible_providers(
             company_id, partner_id, amount, currency_id=currency_id,
             force_tokenization=force_tokenization, is_express_checkout=is_express_checkout,
@@ -427,6 +559,18 @@ class PaymentProvider(models.Model):
                 unusable_providers,
                 available=False,
                 reason=_("the API credentials are missing or cannot be read"),
+            )
+        # A provider enabled before the domain was required: see `_check_epays_merchant_domain`.
+        undomained_providers = providers.filtered(
+            lambda p: p.code == 'epays' and not p._epays_get_merchant_domain()
+        )
+        if undomained_providers:
+            providers -= undomained_providers
+            payment_utils.add_to_report(
+                report,
+                undomained_providers,
+                available=False,
+                reason=_("the Merchant Domain is not set"),
             )
         currency = self.env['res.currency'].browse(currency_id).exists()
         company = self.env['res.company'].browse(company_id).exists()
@@ -574,9 +718,10 @@ class PaymentProvider(models.Model):
     def _epays_get_credentials(self, environment):
         """ Return the API ID and master key to use in the given environment.
 
-        Outside production, the sandbox pair is used when both of its fields are filled;
-        otherwise, the production pair is used. A master key that cannot be read is no key: the
-        request fails, rather than falling back on another key.
+        The production pair is sent to the production server only: Sandbox and Localhost use the
+        sandbox pair, and have no credentials without it. The sandbox server is not protected as
+        production is, and Localhost is whatever answers on this machine. A master key that cannot
+        be read is no key: the request fails, rather than falling back on another key.
 
         Note: self.ensure_one()
 
@@ -586,10 +731,10 @@ class PaymentProvider(models.Model):
         """
         self.ensure_one()
         provider = self.sudo()
-        api_id, field_name = provider.epays_api_id, 'epays_master_key'
-        if environment != 'production' and provider.epays_sandbox_api_id \
-                and provider.epays_sandbox_master_key:
-            api_id, field_name = provider.epays_sandbox_api_id, 'epays_sandbox_master_key'
+        api_id_field, field_name = const.CREDENTIAL_FIELDS_BY_ENVIRONMENT.get(
+            environment, const.CREDENTIAL_FIELDS_BY_ENVIRONMENT['sandbox']
+        )
+        api_id = provider[api_id_field]
         master_key = provider._epays_read_secret(field_name)
         if master_key is None:
             _logger.warning(
@@ -597,6 +742,34 @@ class PaymentProvider(models.Model):
                 provider.id,
             )
         return (api_id or '').strip(), (master_key or '').strip()
+
+    @api.model
+    def _epays_get_missing_credentials_message(self, environment):
+        """ Return what the administrator is told when the mode has no credentials.
+
+        :param str environment: `production`, `sandbox` or `localhost`.
+        :return: The message, starting in lower case.
+        :rtype: str
+        """
+        if environment == 'production':
+            return _("the API ID and the API master key are required.")
+        return _(
+            "the Sandbox API ID and the Sandbox API master key are required in this mode: the "
+            "production ones are never sent to another server."
+        )
+
+    def _epays_sends_production_pair(self):
+        """ Whether the sandbox pair holds the production credentials, entered there by hand:
+        nothing copies them, and a test mode without its own pair is not offered.
+
+        Note: self.ensure_one()
+
+        :return: Whether the two pairs are the same, and complete.
+        :rtype: bool
+        """
+        self.ensure_one()
+        production_pair = self._epays_get_credentials('production')
+        return all(production_pair) and production_pair == self._epays_get_credentials('sandbox')
 
     def _epays_has_credentials(self):
         """ Return whether the provider's mode has an API ID and a master key it can read.
@@ -614,17 +787,74 @@ class PaymentProvider(models.Model):
 
         Note: self.ensure_one()
 
-        :return: The configured domain, or the host of the base URL of the provider.
+        It is the configured one only. The host of a request was used without one until
+        18.0.1.0.14: whoever named another host then decided the domain sent to ePays and the
+        address a customer was returned to, and only the licence check of ePays refused it.
+
+        :return: The configured domain, or an empty string: nothing is sent to ePays then.
         :rtype: str
         """
         self.ensure_one()
         configured_domain = (self.epays_merchant_domain or '').strip()
-        if configured_domain:
-            # Tolerate a pasted URL: keep only its host.
-            if '//' in configured_domain:
-                configured_domain = urlsplit(configured_domain).hostname or configured_domain
-            return configured_domain.strip('/').lower()
-        return (urlsplit(self.get_base_url()).hostname or '').lower()
+        # Tolerate a pasted URL: keep only its host.
+        if '//' in configured_domain:
+            configured_domain = urlsplit(configured_domain).hostname or configured_domain
+        return configured_domain.strip('/').lower()
+
+    def _epays_get_base_url(self):
+        """ Return the address of the shop that ePays returns the customer and its notification to.
+
+        With Odoo's website, `get_base_url` is the address of the request, so that every website
+        gets its own customers back. Its host is then whatever the request named, and Odoo answers
+        any name its proxy lets through. It is followed only if it is the merchant domain sent with
+        the payment, which ePays checks against the licence, one of its sub-domains, that domain
+        without its `www.`, or a name this database is configured with. Otherwise the configured
+        address is used. The merchant domain is required, so a host nobody configured never decides
+        the address.
+
+        Note: self.ensure_one()
+
+        :return: The base URL.
+        :rtype: str
+        """
+        self.ensure_one()
+        base_url = self.get_base_url()
+        host = (urlsplit(base_url).hostname or '').lower()
+        configured_urls = self._epays_get_configured_base_urls()
+        domain = self._epays_get_merchant_domain()
+        # A sub-domain of the merchant domain is the merchant's. A parent of it is not: that of
+        # `shop.example.co.uk` is `co.uk`, and a hosted shop's is its host's. Only `www.` is
+        # dropped.
+        configured_hosts = {(urlsplit(url).hostname or '').lower() for url in configured_urls}
+        is_known = host and (
+            host in configured_hosts
+            or domain and (host == domain or host.endswith(f'.{domain}') or domain == f'www.{host}')
+        )
+        if is_known:
+            return base_url
+        _logger.warning(
+            "this request names a host that neither the merchant domain %s nor this database "
+            "knows; ePays returns its payment to %s instead", domain, configured_urls[0],
+        )
+        return configured_urls[0]
+
+    def _epays_get_configured_base_urls(self):
+        """ Return the addresses this database is configured with: the one of the provider's
+        website first, if it has one, then `web.base.url` and those of the other websites.
+
+        Note: self.ensure_one()
+
+        :return: The base URLs, at least one.
+        :rtype: list[str]
+        """
+        self.ensure_one()
+        base_url = self.env['ir.config_parameter'].sudo().get_param('web.base.url') or ''
+        if 'website' not in self.env:
+            return [base_url]
+        websites = self.env['website'].sudo().search([('domain', '!=', False)])
+        own_website = self.sudo().website_id if 'website_id' in self._fields else websites.browse()
+        own_domains = own_website.filtered('domain').mapped('domain')
+        return [*own_domains, base_url, *websites.mapped('domain')]
 
     def _epays_get_user_agent(self, domain):
         """ Return the User-Agent of the requests to ePays: the Odoo and addon versions, the
@@ -691,6 +921,23 @@ class PaymentProvider(models.Model):
             headers['Idempotency-Key'] = idempotency_key
 
         generic_message = self._epays_get_connection_error_message()
+        if not api_id or not master_key:
+            # A pair half filled, or a key that can no longer be read: ePays would only refuse it,
+            # and refused calls are what locks a licence.
+            _logger.warning(
+                "no %s request is sent to %s: provider %s has no credentials for %s", method, url,
+                self.id, environment,
+            )
+            raise EpaysApiError(generic_message, error_message="missing credentials")
+        if not domain:
+            # A provider enabled before the merchant domain was required. ePays refuses a request
+            # without one, and a payment of this provider stores the domain it was created with.
+            _logger.warning(
+                "no %s request is sent to %s: provider %s has no merchant domain", method, url,
+                self.id,
+            )
+            raise EpaysApiError(generic_message, error_message="missing merchant domain")
+        self.env['payment.epays.call.count']._epays_count()
         # The headers are never logged: they hold the master key. The payload and the response
         # hold the customer's personal data, so they are logged at DEBUG level only.
         _logger.info("sending %s request to %s (environment: %s)", method, url, environment)
@@ -761,6 +1008,11 @@ class PaymentProvider(models.Model):
         """
         self.check_access('write')
 
+    def _epays_as_merchant(self):
+        """ Return the records for an action of the merchant: its requests to ePays are counted,
+        and never refused for the shop's call budget (S32). """
+        return self.with_context(**{const.CALLER_CONTEXT_KEY: 'merchant'})
+
     def action_epays_test_connection(self):
         """ Make an authenticated call to the server of the provider's mode and report the result
         to the admin.
@@ -774,13 +1026,16 @@ class PaymentProvider(models.Model):
         """
         self.ensure_one()
         self._epays_check_admin_access()
+        self = self._epays_as_merchant()  # noqa: PLW0642 - as Odoo sets a context.
         environment = self._epays_get_environment()
         label = self._epays_get_environment_label(environment)
         domain = self._epays_get_merchant_domain()
         ok = False
         api_id, master_key = self._epays_get_credentials(environment)
         if not api_id or not master_key:
-            result = _("the API ID and the API master key are required.")
+            result = self._epays_get_missing_credentials_message(environment)
+        elif not domain:
+            result = _("the Merchant Domain is required.")
         else:
             try:
                 self._epays_make_request(
@@ -819,6 +1074,7 @@ class PaymentProvider(models.Model):
         """
         self.ensure_one()
         self._epays_check_admin_access()
+        self = self._epays_as_merchant()  # noqa: PLW0642 - as Odoo sets a context.
         title = _("This server's IP address")
         epays_verdict, server_ip = self._epays_ask_epays_for_server_ip()
         if not server_ip:
@@ -921,6 +1177,7 @@ class PaymentProvider(models.Model):
         """
         self.ensure_one()
         self._epays_check_admin_access()
+        self = self._epays_as_merchant()  # noqa: PLW0642 - as Odoo sets a context.
         environment = self._epays_get_environment()
         label = self._epays_get_environment_label(environment)
         domain = self._epays_get_merchant_domain()
@@ -928,9 +1185,8 @@ class PaymentProvider(models.Model):
 
         api_id, master_key = self._epays_get_credentials(environment)
         if not api_id or not master_key:
-            return self._epays_notification(
-                title, _("The API ID and the API master key are required."), 'warning'
-            )
+            message = self._epays_get_missing_credentials_message(environment)
+            return self._epays_notification(title, message[:1].upper() + message[1:], 'warning')
         try:
             gateways = self._epays_fetch_gateways(environment, domain)
         except EpaysApiError as error:

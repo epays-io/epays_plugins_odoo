@@ -12,7 +12,7 @@ for (const atBank of [false, true]) {
     await shop.rpc('sale.order', 'action_cancel', [[orderId]]);
     shop.makeOlder(tx);
 
-    const since = new Date().toISOString();
+    const since = shop.now();
     await shop.runScheduledCheck();
     expect(shop.callsSince(since)).toContain(`DELETE /${tx.provider_reference}`);
     expect((await shop.orderState(orderId)).txs[0]).toMatchObject({ state: 'cancel', epays_at_bank: atBank });
@@ -28,10 +28,26 @@ test('S24 the void of a cancelled order is refused while its customer pays, then
   expect((await shop.orderState(orderId)).txs[0].state, 'refused: not cancelled').not.toBe('cancel');
 
   shop.epaysAnswersTruly(tx.provider_reference);
-  const since = new Date().toISOString();
+  const since = shop.now();
   await shop.runScheduledCheck();
   expect(shop.callsSince(since)).toContain(`DELETE /${tx.provider_reference}`);
   expect((await shop.orderState(orderId)).txs[0].state).toBe('cancel');
+});
+
+test('S32 the scheduled check stops at its share of the shop\'s calls to ePays, and reads at the next run', async ({ shop }) => {
+  const { tx } = await shop.startPayment();
+  shop.makeOlder(tx);
+  let since = shop.now();
+  try {
+    shop.setCallCount('scheduler', 90);
+    await shop.runScheduledCheck();
+    expect(shop.callsSince(since)).not.toContain(`GET /${tx.provider_reference}`);
+  } finally {
+    shop.clearCallCounts();
+  }
+  since = shop.now();
+  await shop.runScheduledCheck();
+  expect(shop.callsSince(since)).toContain(`GET /${tx.provider_reference}`);
 });
 
 test('S9 how long a replaced payment is watched, and for longer once it is found at the bank', async ({ shop }) => {

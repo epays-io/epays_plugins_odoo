@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 18.0-20261112\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 12:08+0000\n"
-"PO-Revision-Date: 2026-12-29 12:08+0000\n"
+"POT-Creation-Date: 2027-01-01 18:50+0000\n"
+"PO-Revision-Date: 2027-01-01 18:50+0000\n"
 "Last-Translator: \n"
 "Language-Team: \n"
 "MIME-Version: 1.0\n"
@@ -52,6 +52,14 @@ msgstr ""
 msgid ""
 "A master key can only be saved over HTTPS: it would cross the network in "
 "clear. Open this page with https:// and save it again."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"A master key is stored without encryption, so a copy of the database shows "
+"it. Enter it again: it is then stored encrypted."
 msgstr ""
 
 #. module: payment_epays
@@ -169,6 +177,16 @@ msgid "BenefitPay"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__caller
+msgid "Caller"
+msgstr ""
+
+#. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__calls
+msgid "Calls"
+msgstr ""
+
+#. module: payment_epays
 #: model:payment.method,name:payment_epays.payment_method_epays_card
 msgid "Card"
 msgstr ""
@@ -200,6 +218,7 @@ msgstr ""
 
 #. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__company_id
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__company_id
 msgid "Company"
 msgstr ""
 
@@ -216,12 +235,14 @@ msgid "Created At"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__create_uid
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__create_uid
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__create_uid
 msgid "Created by"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__create_date
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__create_date
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__create_date
 msgid "Created on"
@@ -238,6 +259,12 @@ msgid "Customer's language"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields.selection,name:payment_epays.selection__payment_epays_call_count__caller__customer
+msgid "Customers"
+msgstr ""
+
+#. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__display_name
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__display_name
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__display_name
 msgid "Display Name"
@@ -328,6 +355,7 @@ msgid "How long the customer has to complete the payment on the ePays page."
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__id
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__id
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__id
 msgid "ID"
@@ -350,30 +378,17 @@ msgid "Invoices Sent (udf3)"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__write_uid
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__write_uid
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__write_uid
 msgid "Last Updated by"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__write_date
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_gateway__write_date
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__write_date
 msgid "Last Updated on"
-msgstr ""
-
-#. module: payment_epays
-#: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
-msgid "Leave empty to use the production API ID"
-msgstr ""
-
-#. module: payment_epays
-#: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
-msgid "Leave empty to use the production master key"
-msgstr ""
-
-#. module: payment_epays
-#: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
-msgid "Leave empty to use the website domain"
 msgstr ""
 
 #. module: payment_epays
@@ -398,6 +413,11 @@ msgid "Mastercard"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields.selection,name:payment_epays.selection__payment_epays_call_count__caller__merchant
+msgid "Merchant"
+msgstr ""
+
+#. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_epays_unanswered_request__merchant_domain
 #: model:ir.model.fields,field_description:payment_epays.field_payment_provider__epays_merchant_domain
 msgid "Merchant Domain"
@@ -406,6 +426,11 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_review_needed
 msgid "Merchant Review Needed"
+msgstr ""
+
+#. module: payment_epays
+#: model:ir.model.fields,field_description:payment_epays.field_payment_epays_call_count__minute
+msgid "Minute"
 msgstr ""
 
 #. module: payment_epays
@@ -599,6 +624,11 @@ msgid ""
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model.fields.selection,name:payment_epays.selection__payment_epays_call_count__caller__scheduler
+msgid "Scheduled check"
+msgstr ""
+
+#. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_provider__epays_send_customer_details
 msgid "Send Customer Details"
 msgstr ""
@@ -606,6 +636,14 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_send_customer_details
 msgid "Send the customer's name, email, phone and address to ePays."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"Set the Merchant Domain before enabling ePays: it is the domain registered "
+"on your ePays licence."
 msgstr ""
 
 #. module: payment_epays
@@ -636,12 +674,6 @@ msgid "The %s contains spaces or line breaks. Copy it again from ePays."
 msgstr ""
 
 #. module: payment_epays
-#. odoo-python
-#: code:addons/payment_epays/models/payment_provider.py:0
-msgid "The API ID and the API master key are required."
-msgstr ""
-
-#. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_api_id
 msgid "The API ID of the ePays merchant, used in production."
 msgstr ""
@@ -649,8 +681,8 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_sandbox_api_id
 msgid ""
-"The API ID used in Sandbox and Localhost mode. Leave empty to use the "
-"production API ID."
+"The API ID used in Sandbox and Localhost mode. The production API ID is "
+"never sent to those servers."
 msgstr ""
 
 #. module: payment_epays
@@ -663,8 +695,8 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_sandbox_master_key
 msgid ""
-"The API master key used in Sandbox and Localhost mode. Leave empty to use "
-"the production master key. Once saved, it is never shown again."
+"The API master key used in Sandbox and Localhost mode. The production master"
+" key is never sent to those servers. Once saved, it is never shown again."
 msgstr ""
 
 #. module: payment_epays
@@ -689,8 +721,14 @@ msgstr ""
 #. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_provider__epays_merchant_domain
 msgid ""
-"The domain registered on the ePays licence. Leave empty to use the domain of"
-" the website at payment time."
+"The domain registered on the ePays licence, e.g. shop.example.com. It is "
+"required: ePays checks it on every request, and customers are returned to "
+"this domain, one of its sub-domains or an address configured in Odoo only."
+msgstr ""
+
+#. module: payment_epays
+#: model:ir.model.constraint,message:payment_epays.constraint_payment_epays_call_count_minute_caller_unique
+msgid "The ePays calls of a minute are counted once by kind of caller."
 msgstr ""
 
 #. module: payment_epays
@@ -720,7 +758,16 @@ msgid ""
 "The ePays server that takes the payments. Production takes real payments and"
 " is the only mode allowed when the provider is Enabled. Sandbox and "
 "Localhost (an ePays API running on this server, for development) send test "
-"payments with the sandbox credentials."
+"payments with the sandbox credentials, which they require."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"The encryption key of this server (epays_encryption_key) has fewer than "
+"%(length)s characters, so it can be guessed from a copy of the database. Set"
+" a random one of at least that length, then enter the master keys again."
 msgstr ""
 
 #. module: payment_epays
@@ -779,6 +826,14 @@ msgid ""
 msgstr ""
 
 #. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"The master key cannot be stored: this server has no encryption key. Set "
+"epays_encryption_key in the Odoo configuration file."
+msgstr ""
+
+#. module: payment_epays
 #: model:ir.model.fields,help:payment_epays.field_payment_transaction__epays_unapplied_reported
 msgid ""
 "The merchant was told that ePays charged this payment and Odoo could not "
@@ -812,6 +867,15 @@ msgstr ""
 msgid ""
 "The sales order numbers sent to ePays in udf2, checked again when the "
 "payment completes."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"The sandbox credentials are the production ones, so the production master "
+"key is sent to the server of this mode. Replace them with a sandbox pair "
+"from ePays."
 msgstr ""
 
 #. module: payment_epays
@@ -877,6 +941,19 @@ msgstr ""
 msgid ""
 "This server's public IP address is %s. Your ePays licence already allows it:"
 " the connection works."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_transaction.py:0
+msgid ""
+"Too many payments are being made right now. Please try again in a minute."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_transaction.py:0
+msgid "Too many payments were started for this order. Please try again later."
 msgstr ""
 
 #. module: payment_epays
@@ -1023,6 +1100,11 @@ msgid "ePays"
 msgstr ""
 
 #. module: payment_epays
+#: model:ir.model,name:payment_epays.model_payment_epays_call_count
+msgid "ePays Calls of a Minute"
+msgstr ""
+
+#. module: payment_epays
 #: model:ir.model.fields,field_description:payment_epays.field_payment_transaction__epays_environment
 msgid "ePays Environment"
 msgstr ""
@@ -1157,6 +1239,20 @@ msgstr ""
 
 #. module: payment_epays
 #. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid "ePays is not offered to customers: %(reason)s"
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"ePays is not offered to customers: the Merchant Domain is not set. Enter the"
+" domain registered on your ePays licence."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
 #: code:addons/payment_epays/models/payment_transaction.py:0
 msgid "ePays payment details for transaction %s"
 msgstr ""
@@ -1209,6 +1305,11 @@ msgid "ePays: review transaction %s"
 msgstr ""
 
 #. module: payment_epays
+#: model_terms:ir.ui.view,arch_db:payment_epays.payment_provider_form
+msgid "shop.example.com"
+msgstr ""
+
+#. module: payment_epays
 #. odoo-python
 #: code:addons/payment_epays/models/payment_provider.py:0
 msgid "the API ID and the API master key are required."
@@ -1224,6 +1325,26 @@ msgstr ""
 #. odoo-python
 #: code:addons/payment_epays/models/payment_provider.py:0
 msgid "the API credentials are missing or cannot be read"
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid "the Merchant Domain is not set"
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid "the Merchant Domain is required."
+msgstr ""
+
+#. module: payment_epays
+#. odoo-python
+#: code:addons/payment_epays/models/payment_provider.py:0
+msgid ""
+"the Sandbox API ID and the Sandbox API master key are required in this mode:"
+" the production ones are never sent to another server."
 msgstr ""
 
 #. module: payment_epays

@@ -10,14 +10,15 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 from freezegun import freeze_time
 from lxml import etree, objectify
-from psycopg2 import IntegrityError, pool
+from psycopg2 import IntegrityError, OperationalError, pool
 from psycopg2.errors import SerializationFailure
 
 from odoo import Command, fields
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.modules import neutralize
+from odoo.modules.migration import load_script
 from odoo.tests import tagged
-from odoo.tools import config, is_html_empty, mute_logger
+from odoo.tools import SQL, config, file_path, is_html_empty, mute_logger
 
 from odoo.addons.payment.const import REPORT_REASONS_MAPPING
 from odoo.addons.payment.controllers.post_processing import PaymentPostProcessing
@@ -25,6 +26,7 @@ from odoo.addons.payment.tests.http_common import PaymentHttpCommon
 from odoo.addons.payment_epays import const
 from odoo.addons.payment_epays import utils as epays_utils
 from odoo.addons.payment_epays.controllers.main import EpaysController, EpaysPostProcessing
+from odoo.addons.payment_epays.models.payment_transaction import PAYMENT_STARTS
 from odoo.addons.payment_epays.tests.common import REQUESTS_PATH, EpaysCommon, FakeResponse
 from odoo.addons.payment_epays.utils import EpaysApiError, is_at_bank
 
@@ -32,6 +34,7 @@ TX_LOGGER = 'odoo.addons.payment_epays.models.payment_transaction'
 PROVIDER_LOGGER = 'odoo.addons.payment_epays.models.payment_provider'
 CONTROLLER_LOGGER = 'odoo.addons.payment_epays.controllers.main'
 PAYMENT_TX_LOGGER = 'odoo.addons.payment.models.payment_transaction'
+CALL_COUNT_LOGGER = 'odoo.addons.payment_epays.models.payment_epays_call_count'
 
 
 @tagged('post_install', '-at_install')
@@ -112,6 +115,7 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         self.assertEqual(tx.epays_expires_at, fields.Datetime.from_string('2026-01-01 11:00:00'))
 
     def _initiated_gateway_id(self, payment_method):
+        PAYMENT_STARTS.clear()  # One customer starts a payment with each method in turn.
         tx = self._create_transaction(
             'redirect', reference=self._new_reference(), payment_method_id=payment_method.id
         )
@@ -270,6 +274,7 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
             '',
         ):
             with self.subTest(redirect=redirect):
+                PAYMENT_STARTS.clear()  # One customer starts them all.
                 tx = self._create_transaction('redirect', reference=self._new_reference())
                 with self.assertRaises(ValidationError) as error:
                     self._initiate(tx, response={'paymentId': 'X', 'redirect': redirect})
@@ -328,14 +333,13 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         self.assertEqual(headers['Idempotency-Key'], 'KEY')
         self.assertEqual(kwargs['timeout'], 10)
 
-        # The production pair is used when the sandbox pair is incomplete.
-        self.provider.epays_sandbox_master_key = False
+        # A request without payload or idempotency key has neither header.
         with patch(REQUESTS_PATH, return_value=response) as request_mock:
             self.provider._epays_make_request(
                 'GET', '/api/v2/Payments/P1', environment='sandbox', domain='shop.example.com'
             )
         headers = request_mock.call_args.kwargs['headers']
-        self.assertEqual(headers['X-Api-Id'], 'prod-api-id')
+        self.assertEqual(headers['X-Api-Id'], 'sandbox-api-id')
         self.assertNotIn('Content-Type', headers)
         self.assertNotIn('Idempotency-Key', headers)
 
@@ -462,6 +466,49 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
                 ))
 
     @mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER)
+    def test_s31_a_test_payment_does_not_pay_an_order_in_production_mode(self):
+        """ S31: a link created on a test server before the switch to Production is still read
+        there, and a test card completes it. Handled as S14. """
+        for environment in ('sandbox', 'localhost'):
+            with self.subTest(environment=environment):
+                tx = self._create_epays_transaction(epays_environment=environment)
+                declined_tx = self._create_epays_transaction(epays_environment=environment)
+                self.provider.write({'state': 'enabled', 'epays_mode': 'production'})
+                self.assertEqual(tx._epays_get_mismatches(self._payment_data(tx)), ['environment'])
+                with self._patch_payment_details(self._payment_data(tx)) as make_request_mock:
+                    tx._handle_notification_data('epays', self._notification_data(tx))
+                self.assertEqual(
+                    make_request_mock.call_args.kwargs['environment'], environment,
+                    "It is still read where it was created.",
+                )
+                self.assertEqual(tx.state, 'error')
+                self.assertTrue(tx.epays_review_needed and tx.epays_charge_refused)
+                self.assertIn("Please contact us before trying again", tx.state_message)
+
+                # Any other status is applied as before.
+                declined = self._payment_data(declined_tx, status='Failed', responseCode='05')
+                with self._patch_payment_details(declined):
+                    declined_tx._handle_notification_data(
+                        'epays', self._notification_data(declined_tx)
+                    )
+                self.assertEqual(declined_tx.state, 'error')
+                self.assertFalse(declined_tx.epays_review_needed)
+
+        # Real money read in a test mode still pays.
+        self.provider.write({'state': 'test', 'is_published': False, 'epays_mode': 'sandbox'})
+        paid_tx = self._create_epays_transaction(epays_environment='production')
+        with self._patch_payment_details(self._payment_data(paid_tx)):
+            paid_tx._handle_notification_data('epays', self._notification_data(paid_tx))
+        self.assertEqual(paid_tx.state, 'done')
+
+        # Sandbox against Localhost is not concerned.
+        self.provider.epays_mode = 'localhost'
+        test_tx = self._create_epays_transaction(epays_environment='sandbox')
+        with self._patch_payment_details(self._payment_data(test_tx)):
+            test_tx._handle_notification_data('epays', self._notification_data(test_tx))
+        self.assertEqual(test_tx.state, 'done')
+
+    @mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER)
     def test_amount_as_number_and_missing_custom_fields_complete(self):
         tx = self._create_epays_transaction()
         data = self._payment_data(tx, amount=137)
@@ -473,9 +520,11 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
     @mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER)
     def test_status_is_fetched_with_the_stored_environment_and_domain(self):
         tx = self._create_epays_transaction(epays_merchant_domain='old.example.com')
+        # Another test mode: a switch to Production would refuse this sandbox payment (S31).
         self.provider.write({
-            'state': 'enabled',
-            'epays_mode': 'production',
+            'state': 'test',
+            'is_published': False,
+            'epays_mode': 'localhost',
             'epays_merchant_domain': 'new.example.com',
         })
         calls = []
@@ -606,6 +655,25 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
             )
         self.assertEqual(response.status_code, 303)
         self.assertEqual(tx.state, 'done')
+
+    @mute_logger(CONTROLLER_LOGGER, TX_LOGGER, PAYMENT_TX_LOGGER)
+    def test_a_payment_id_alone_shows_nothing_of_the_order(self):
+        """ A payment id is nine random digits, not a secret: whoever sends one that a transaction
+        holds has ePays read and the result applied, and sees the page of their own session. """
+        tx = self._create_epays_transaction()
+        url = self._build_url(f'{EpaysController._return_url}/sandbox')
+        with self._patch_payment_details(self._payment_data(tx)), \
+                patch.object(type(tx), '_post_process'):
+            response = self.opener.get(url, params={'paymentId': tx.provider_reference})
+        self.assertEqual(tx.state, 'done')
+        self.assertEqual(
+            [urlsplit(step.headers['Location']).path for step in response.history],
+            ['/payment/status'],
+        )
+        self.assertFalse(urlsplit(response.history[0].headers['Location']).query)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(tx.reference, response.text)
+        self.assertNotIn(tx.provider_reference, response.text)
 
     @mute_logger(CONTROLLER_LOGGER, TX_LOGGER, PAYMENT_TX_LOGGER)
     def test_return_route_accepts_post(self):
@@ -1726,16 +1794,79 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
             self.provider._epays_get_credentials('production'), ('prod-api-id', 'a-new-master-key')
         )
 
-    def test_a_master_key_stored_before_encryption_still_works(self):
-        """ A failed migration must not stop the payments. """
+    def _store_in_clear(self, field_name, value):
+        """ Write a master key as SQL would: the addon itself only writes ciphertext. """
+        self.provider.flush_recordset()
         self.env.cr.execute(
-            "UPDATE payment_provider SET epays_master_key = 'plain-key' WHERE id = %s",
-            (self.provider.id,),
+            SQL("UPDATE payment_provider SET %s = %s WHERE id = %s",
+                SQL.identifier(field_name), value, self.provider.id)
         )
         self.provider.invalidate_recordset()
+
+    def _get_stored(self, field_name):
+        self.provider.flush_recordset()
+        self.env.cr.execute(
+            SQL("SELECT %s FROM payment_provider WHERE id = %s",
+                SQL.identifier(field_name), self.provider.id)
+        )
+        return self.env.cr.fetchone()[0]
+
+    def test_a_master_key_stored_in_clear_still_works(self):
+        """ Refusing it would stop the payments. """
+        self._store_in_clear('epays_master_key', 'plain-key')
         self.assertEqual(
             self.provider._epays_get_credentials('production'), ('prod-api-id', 'plain-key')
         )
+
+    def test_s22_the_admin_is_warned_about_a_master_key_stored_in_clear(self):
+        """ S22: a key written to the database directly is not used silently. """
+        self.provider.write({'state': 'test', 'is_published': False})
+        self.assertEqual(self._provider_warnings(), [])
+        self._store_in_clear('epays_sandbox_master_key', 'plain-key')
+        warnings = self._provider_warnings()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("stored without encryption", warnings[0])
+        self.assertNotIn('plain-key', warnings[0])
+
+        self.provider.write({'epays_sandbox_master_key': 'plain-key'})
+        self.assertEqual(self._provider_warnings(), [], "Entered again, it is encrypted.")
+
+    def test_s21_the_scheduled_check_encrypts_a_master_key_stored_in_clear(self):
+        """ S21: the database only holds ciphertext, also of a key the addon did not write. """
+        encrypted_before = self._get_stored('epays_master_key')
+        self._store_in_clear('epays_sandbox_master_key', 'plain-key')
+        with self.assertLogs(PROVIDER_LOGGER, level='WARNING') as log_catcher:
+            self._run_cron(lambda *args, **kwargs: {'status': 'Pending'})
+        self.assertEqual(len(log_catcher.output), 1)
+        self.assertIn('epays_sandbox_master_key', log_catcher.output[0])
+        self.assertNotIn('plain-key', log_catcher.output[0])
+
+        stored = self._get_stored('epays_sandbox_master_key')
+        self.assertTrue(stored.startswith(const.SECRET_PREFIX))
+        self.assertNotIn('plain-key', stored)
+        self.provider.invalidate_recordset()
+        self.assertEqual(
+            self.provider._epays_get_credentials('sandbox'), ('sandbox-api-id', 'plain-key')
+        )
+        self.assertEqual(
+            self._get_stored('epays_master_key'), encrypted_before,
+            "A key that is encrypted is left as it is.",
+        )
+        self.assertFalse(
+            self.env['payment.provider']._epays_encrypt_clear_secrets(),
+            "Nothing is left to encrypt.",
+        )
+
+    def test_s21_a_master_key_in_clear_is_kept_without_an_encryption_key(self):
+        """ S21: no key is derived from nothing. The key stays as it is, and the log says so. """
+        self._store_in_clear('epays_master_key', 'plain-key')
+        Provider = type(self.provider)
+        with patch.object(Provider, '_epays_get_key_material', return_value=''), \
+                self.assertLogs(PROVIDER_LOGGER, level='WARNING') as log_catcher:
+            self.assertFalse(self.env['payment.provider']._epays_encrypt_clear_secrets())
+        self.assertIn("no encryption key", log_catcher.output[0])
+        self.assertNotIn('plain-key', log_catcher.output[0])
+        self.assertEqual(self._get_stored('epays_master_key'), 'plain-key')
 
     def test_s21_a_master_key_that_cannot_be_read_is_never_replaced_by_another(self):
         """ S21: a sandbox request does not send the production key. """
@@ -1788,6 +1919,25 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         with patch.object(type(self.provider), '_epays_can_convert', return_value=True), \
                 patch.object(type(self.provider), '_epays_has_stale_rate', return_value=True):
             self.assertIn("more than a week old", self.provider._epays_get_warnings()[-1])
+
+    def test_s22_the_admin_is_warned_about_a_short_encryption_key(self):
+        """ S22: the key is hashed once, so a short one can be guessed from a database dump. """
+        self.provider.write({'state': 'test', 'is_published': False})
+        Provider = type(self.provider)
+
+        def warnings(own_key):
+            with patch.object(Provider, '_epays_get_own_encryption_key', return_value=own_key), \
+                    patch.object(Provider, '_epays_get_key_material', return_value='a-secret'), \
+                    patch.object(Provider, '_epays_read_secret', return_value='a-master-key'), \
+                    patch.object(Provider, '_epays_can_convert', return_value=True), \
+                    patch.object(Provider, '_epays_has_stale_rate', return_value=False):
+                return self.provider._epays_get_warnings()
+
+        short_key = 'k' * (const.ENCRYPTION_KEY_MIN_LENGTH - 1)
+        self.assertEqual(len(warnings(short_key)), 1)
+        self.assertIn("fewer than 32 characters", warnings(short_key)[0])
+        self.assertEqual(warnings('k' * const.ENCRYPTION_KEY_MIN_LENGTH), [])
+        self.assertEqual(warnings(None), [], "Odoo's database secret is not the administrator's.")
 
     def test_a_rate_older_than_a_week_is_stale(self):
         company = self.env.company
@@ -4488,3 +4638,675 @@ class EpaysTest(EpaysCommon, PaymentHttpCommon):
         self.assertEqual([method for method, _path in calls], ['GET'])
         self.assertEqual(tx.provider_reference, first.provider_reference)
         self.assertEqual(first.state, 'cancel')
+
+    #=== Security review of 2027-01-01 ===#
+
+    def test_the_payment_link_stays_out_of_the_log_of_odoo(self):
+        """ Odoo's payment module logs the values of a redirect form at INFO: see
+        `epays_utils.Unlogged`. """
+        tx = self._create_transaction('redirect', reference=self._new_reference())
+        url = 'https://testapi.epays.io/Pay/P1?lang=en&token=secret-token'
+        with self.assertLogs(PAYMENT_TX_LOGGER, level='INFO') as logs, mute_logger(TX_LOGGER):
+            _calls, values = self._initiate(tx, response={'paymentId': 'P1', 'redirect': url})
+        self.assertTrue([line for line in logs.output if 'rendering values' in line])
+        self.assertNotIn('secret-token', '\n'.join(logs.output))
+        self.assertNotIn('testapi.epays.io/Pay', '\n'.join(logs.output))
+        form_info = self._extract_values_from_html_form(values['redirect_form_html'])
+        self.assertEqual(form_info['action'], url, "The customer still gets it.")
+        self.assertDictEqual(form_info['inputs'], {'lang': 'en', 'token': 'secret-token'})
+        self.assertEqual(tx.epays_payment_url, url)
+
+    @mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER)
+    def test_a_redirect_url_a_browser_reads_differently_is_refused(self):
+        """ `urlsplit` gives each of these the host of ePays, or would once a browser dropped the
+        tab: a browser opens another site. """
+        for redirect in (
+            'https://evil.example\\@testapi.epays.io/pay/PAY-0001',
+            'https://testapi.epays.io\\.evil.example/pay/PAY-0001',
+            'https://evil.example@testapi.epays.io/pay/PAY-0001',
+            'https://testapi.epays.io\t.evil.example/pay/PAY-0001',
+            'https://testapi.epays.io/pay/PAY-0001\nLocation: https://evil.example',
+            'https://testapi.epays.io /pay/PAY-0001',
+            'https://testapi.epays.io./pay/PAY-0001',
+            ['https://testapi.epays.io/pay/PAY-0001'],
+        ):
+            with self.subTest(redirect=redirect):
+                PAYMENT_STARTS.clear()  # One customer starts them all.
+                tx = self._create_transaction('redirect', reference=self._new_reference())
+                with self.assertRaises(ValidationError) as error:
+                    self._initiate(tx, response={'paymentId': 'X', 'redirect': redirect})
+                self.assertEqual(
+                    error.exception.args[0],
+                    "ePays: Could not establish the connection to the API.",
+                )
+
+        tx = self._create_transaction('redirect', reference=self._new_reference())
+        self._initiate(tx, response={'paymentId': 'X', 'redirect': f'  {self.redirect_url}\n'})
+        self.assertEqual(tx.epays_payment_url, self.redirect_url, "Spaces around it are dropped.")
+
+    def _click_pay(self, order, statuses, calls, lang='en_US'):
+        """ Click on Pay for an order on the website in a language, against an ePays that creates,
+        reads and voids payments for real.
+
+        :param dict statuses: The status of each ePays payment so far, by payment id.
+        :param list calls: The HTTP methods of the calls are added to it.
+        :return: The new transaction.
+        """
+        def handler(provider, method, path, **kwargs):
+            calls.append(method)
+            if method == 'POST':
+                payment_id = f'PAY-{order.id}-{len(statuses) + 1}'
+                statuses[payment_id] = 'Pending'
+                return {
+                    'paymentId': payment_id,
+                    'redirect': f'https://testapi.epays.io/pay/{payment_id}?token=t',
+                }
+            payment_id = path.rsplit('/', 1)[-1]
+            if method == 'DELETE':
+                statuses[payment_id] = 'Voided'
+                return {'status': 'Voided'}
+            holder = self.env['payment.transaction'].search(
+                [('provider_reference', '=', payment_id)], order='id desc', limit=1
+            )
+            return self._payment_data(
+                holder, status=statuses[payment_id], result='', responseCode=None,
+                paymentLang=holder.epays_lang,
+            )
+
+        tx = self._create_transaction('redirect', reference=False, **self._order_values(order))
+        website_request = SimpleNamespace(cookies={'frontend_lang': lang})
+        request_path = 'odoo.addons.payment_epays.models.payment_transaction.request'
+        with self._patch_make_request(handler), patch(request_path, website_request), \
+                mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER):
+            tx._get_processing_values()
+        return tx
+
+    def test_s17_an_order_starts_a_limited_number_of_payments(self):
+        """ S17: a click on Pay is a public route to ePays too. A start counts when it begins, also
+        one that fails. """
+        self._skip_without_sale()
+        order = self._create_sale_order()
+        statuses, calls = {}, []
+        monotonic_path = 'odoo.addons.payment_epays.models.payment_transaction.time.monotonic'
+        with patch(monotonic_path, return_value=1000.0):
+            tx = self._create_transaction('redirect', reference=False, **self._order_values(order))
+            with self._patch_make_request(
+                MagicMock(side_effect=EpaysApiError("ePays is down"))
+            ), mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER), self.assertRaises(EpaysApiError):
+                tx._get_processing_values()
+            for _click in range(const.START_LIMIT - 1):
+                self._click_pay(order, statuses, calls)
+            self.assertEqual(calls.count('POST'), 1, "The later clicks reused the link.")
+
+            calls.clear()
+            with self.assertRaises(ValidationError) as error:
+                self._click_pay(order, statuses, calls)
+            self.assertEqual(
+                error.exception.args[0],
+                "ePays: Too many payments were started for this order. Please try again later.",
+            )
+            self.assertFalse(calls, "ePays is not called over the limit.")
+
+            other_order = self._create_sale_order()
+            self._click_pay(other_order, statuses, calls)
+            self.assertEqual(calls, ['POST'], "Another order has its own count.")
+
+        calls.clear()
+        with patch(monotonic_path, return_value=1000.0 + const.START_LIMIT_WINDOW + 1):
+            self._click_pay(order, statuses, calls)
+        self.assertEqual(calls, ['GET'], "A minute later the order can be paid again.")
+
+    @mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER)
+    def test_s17_a_payment_without_documents_is_counted_by_its_customer(self):
+        """ S17: a bare payment link reads and reuses nothing, but each start creates a payment on
+        ePays, and a portal user can start as many as they like. """
+        for _click in range(const.START_LIMIT):
+            tx = self._create_transaction('redirect', reference=self._new_reference())
+            calls, _values = self._initiate(tx)
+            self.assertEqual([call['method'] for call in calls], ['POST'])
+
+        tx = self._create_transaction('redirect', reference=self._new_reference())
+        calls = []
+        with self.assertRaises(ValidationError) as error:
+            calls, _values = self._initiate(tx)
+        self.assertIn("Too many payments were started", error.exception.args[0])
+        self.assertFalse(calls)
+
+        other_partner = self.partner.copy({'name': "Another customer"})
+        tx = self._create_transaction(
+            'redirect', reference=self._new_reference(), partner_id=other_partner.id
+        )
+        calls, _values = self._initiate(tx)
+        self.assertEqual([call['method'] for call in calls], ['POST'])
+
+    def test_s17_a_retry_reads_a_limited_number_of_replaced_payments(self):
+        """ S17: each retry reads the replaced payments that can still be paid, so that a script
+        changing the language on every click made click N read N - 1 payments. """
+        self._skip_without_sale()
+        order = self._create_sale_order()
+        statuses, calls, reads = {}, [], []
+        limit = const.OPEN_ATTEMPT_LIMIT
+        with patch.object(const, 'START_LIMIT', 1000):
+            for click in range(limit):
+                calls.clear()
+                self._click_pay(order, statuses, calls, lang='ar_001' if click % 2 else 'en_US')
+                reads.append(calls.count('GET'))
+            self.assertEqual(len(statuses), limit, "Each click made a new payment.")
+            self.assertEqual(reads, list(range(limit)))
+
+            live_lang, other_lang = ('ar_001', 'en_US') if (limit - 1) % 2 else ('en_US', 'ar_001')
+            for _click in range(3):
+                calls.clear()
+                with self.assertRaises(ValidationError) as error:
+                    self._click_pay(order, statuses, calls, lang=other_lang)
+                self.assertEqual(
+                    error.exception.args[0],
+                    "ePays: Too many payments were started for this order. Please try again "
+                    "later.",
+                )
+                self.assertEqual(calls, ['GET'] * limit, "Read, then neither voided nor created.")
+            self.assertEqual(len(statuses), limit)
+            self.assertEqual(list(statuses.values()).count('Pending'), 1)
+
+            calls.clear()
+            tx = self._click_pay(order, statuses, calls, lang=live_lang)
+            self.assertEqual(calls, ['GET'] * limit, "The live link is still reused.")
+            self.assertEqual(tx.provider_reference, f'PAY-{order.id}-{limit}')
+
+    @mute_logger(PROVIDER_LOGGER)
+    def test_s21_the_production_key_is_sent_to_production_only(self):
+        """ S21: the sandbox server is not protected as production is, and Localhost is whatever
+        answers on this machine. """
+        self.provider.epays_sandbox_master_key = False
+        for mode in ('sandbox', 'localhost'):
+            with self.subTest(mode=mode):
+                self.provider.write({'state': 'test', 'is_published': False, 'epays_mode': mode})
+                self.assertEqual(self.provider._epays_get_credentials(mode), ('sandbox-api-id', ''))
+                self.assertFalse(self.provider._epays_has_credentials())
+                with patch(REQUESTS_PATH) as request_mock:
+                    action = self.provider.action_epays_test_connection()
+                    self.provider.action_epays_sync_gateways()
+                request_mock.assert_not_called()
+                self.assertIn("Sandbox API master key are required", action['params']['message'])
+
+        self.provider.epays_sandbox_api_id = False
+        self.assertEqual(self.provider._epays_get_credentials('sandbox'), ('', ''))
+        self.assertEqual(
+            self.provider._epays_get_credentials('production'), ('prod-api-id', 'prod-master-key')
+        )
+
+    @mute_logger(PROVIDER_LOGGER)
+    def test_no_request_is_sent_without_both_credentials(self):
+        """ A pair half filled or a key that cannot be read: ePays would only refuse the call, and
+        refused calls are what locks a licence. """
+        response = FakeResponse(200, {'status': 'SUCCESS', 'data': {}})
+        for values in ({'epays_sandbox_master_key': False}, {'epays_sandbox_api_id': False}):
+            with self.subTest(values=values):
+                self.provider.write({
+                    'epays_sandbox_api_id': 'sandbox-api-id',
+                    'epays_sandbox_master_key': 'sandbox-master-key',
+                })
+                self.provider.write(values)
+                with patch(REQUESTS_PATH, return_value=response) as request_mock, \
+                        self.assertRaises(EpaysApiError) as error:
+                    self.provider._epays_make_request(
+                        'GET', '/api/v2/Payments/P1', environment='sandbox',
+                        domain='shop.example.com',
+                    )
+                request_mock.assert_not_called()
+                self.assertEqual(
+                    error.exception.args[0],
+                    "ePays: Could not establish the connection to the API.",
+                )
+
+    def test_s22_the_admin_is_warned_while_the_sandbox_pair_is_the_production_one(self):
+        """ S22: nothing copies the production pair, but an administrator can enter it in the
+        sandbox fields, which sends the production key to the server of the mode. """
+        Provider = type(self.provider)
+
+        def warnings():
+            with patch.object(Provider, '_epays_can_convert', return_value=True), \
+                    patch.object(Provider, '_epays_has_stale_rate', return_value=False):
+                return self.provider._epays_get_warnings()
+
+        self.provider.write({'state': 'test', 'is_published': False, 'epays_mode': 'sandbox'})
+        self.assertEqual(warnings(), [])
+        self.provider.write({
+            'epays_sandbox_api_id': 'prod-api-id', 'epays_sandbox_master_key': 'prod-master-key',
+        })
+        self.assertEqual(len(warnings()), 1)
+        self.assertIn("The sandbox credentials are the production ones", warnings()[0])
+        self.provider.write({'state': 'enabled', 'epays_mode': 'production'})
+        self.assertEqual(warnings(), [], "Production mode sends its own pair.")
+
+    def test_the_return_route_finds_a_payment_by_an_index(self):
+        self.env.cr.execute(
+            "SELECT indexdef FROM pg_indexes WHERE tablename = 'payment_transaction' "
+            "AND indexdef LIKE '%%(provider_reference)%%'"
+        )
+        self.assertTrue(self.env.cr.fetchall())
+
+    def _migrate_to_1_0_14(self):
+        migrate = load_script(
+            file_path('payment_epays/migrations/18.0.1.0.14/post-migrate.py'), 'epays_1_0_14'
+        ).migrate
+        self.env.flush_all()
+        with mute_logger('epays_1_0_14'):
+            migrate(self.env.cr, '18.0.1.0.13')
+        self.env.invalidate_all()
+
+    def _available_providers(self, report=None):
+        return self.env['payment.provider'].sudo()._get_compatible_providers(
+            self.company_id, self.partner.id, self.amount, currency_id=self.currency.id,
+            report=report,
+        )
+
+    def _provider_warnings(self):
+        Provider = type(self.provider)
+        with patch.object(Provider, '_epays_can_convert', return_value=True), \
+                patch.object(Provider, '_epays_has_stale_rate', return_value=False):
+            return self.provider._epays_get_warnings()
+
+    def test_s21_sandbox_mode_never_uses_the_production_pair(self):
+        """ S21: the update to 18.0.1.0.14 copies nothing. A provider that sent its production pair
+        to another server is not offered until it has a sandbox pair. """
+        self.provider.write({
+            'state': 'test', 'epays_mode': 'sandbox', 'is_published': True,
+            'epays_sandbox_master_key': False,
+        })
+        self._migrate_to_1_0_14()
+        self.assertEqual(self.provider._epays_get_credentials('sandbox'), ('sandbox-api-id', ''))
+        self.assertEqual(
+            self.provider._epays_get_credentials('production'), ('prod-api-id', 'prod-master-key'),
+        )
+        with mute_logger(PROVIDER_LOGGER):
+            self.assertNotIn(self.provider, self._available_providers())
+
+        self.provider.write({'epays_sandbox_master_key': 'sandbox-key'})
+        self._migrate_to_1_0_14()
+        self.assertEqual(
+            self.provider._epays_get_credentials('sandbox'), ('sandbox-api-id', 'sandbox-key'),
+            "A complete sandbox pair is kept.",
+        )
+        self.assertIn(self.provider, self._available_providers())
+
+    def test_s22_the_admin_is_warned_about_a_mode_without_its_pair(self):
+        """ S22: the settings say why ePays is not offered. """
+        self.provider.write({'state': 'test', 'is_published': False, 'epays_mode': 'sandbox'})
+        self.assertEqual(self._provider_warnings(), [])
+        for values in ({'epays_sandbox_master_key': False}, {'epays_sandbox_api_id': False}):
+            with self.subTest(values=values):
+                self.provider.write({
+                    'epays_sandbox_api_id': 'sandbox-api-id',
+                    'epays_sandbox_master_key': 'sandbox-master-key',
+                })
+                self.provider.write(values)
+                warnings = self._provider_warnings()
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("ePays is not offered to customers", warnings[0])
+                self.assertIn("the production ones are never sent to another server", warnings[0])
+        self.provider.write({'state': 'enabled', 'epays_mode': 'production'})
+        self.assertEqual(self._provider_warnings(), [], "Production mode has its own pair.")
+
+    def _remove_merchant_domain(self):
+        """ As on a provider enabled before the merchant domain was required. """
+        self.provider.flush_recordset()
+        self.env.cr.execute(
+            "UPDATE payment_provider SET epays_merchant_domain = NULL WHERE id = %s",
+            (self.provider.id,),
+        )
+        self.provider.invalidate_recordset()
+
+    def test_the_merchant_domain_is_required_to_enable_the_provider(self):
+        """ Without it, the host of a request decided the domain sent to ePays and the address a
+        customer was returned to. """
+        self.provider.write({'state': 'test', 'is_published': False})
+        for domain in (False, '  '):
+            with self.subTest(domain=domain), self.assertRaises(ValidationError) as error:
+                self.provider.write({'epays_merchant_domain': domain})
+            self.assertIn("Set the Merchant Domain", error.exception.args[0])
+        self.provider.write({'state': 'disabled'})
+        self.provider.write({'epays_merchant_domain': False})
+        with self.assertRaises(ValidationError):
+            self.provider.write({'state': 'test'})
+        self.provider.write({'state': 'test', 'epays_merchant_domain': 'https://Shop.Example.com/'})
+        self.assertEqual(self.provider._epays_get_merchant_domain(), 'shop.example.com')
+
+    @mute_logger(PROVIDER_LOGGER)
+    def test_a_provider_without_merchant_domain_is_not_offered_and_sends_nothing(self):
+        self.provider.write({'state': 'test', 'is_published': True})
+        self.assertIn(self.provider, self._available_providers())
+        self._remove_merchant_domain()
+
+        report = {}
+        self.assertNotIn(self.provider, self._available_providers(report))
+        self.assertIn("Merchant Domain", report['providers'][self.provider]['reason'])
+        warnings = self._provider_warnings()
+        self.assertTrue([text for text in warnings if "Merchant Domain is not set" in text])
+
+        response = FakeResponse(200, {'status': 'SUCCESS', 'data': {}})
+        with patch(REQUESTS_PATH, return_value=response) as request_mock, \
+                self.assertRaises(EpaysApiError):
+            self.provider._epays_make_request(
+                'GET', '/api/v2/Payments/P1', environment='sandbox',
+                domain=self.provider._epays_get_merchant_domain(),
+            )
+        request_mock.assert_not_called()
+
+        tx = self._create_transaction('redirect', reference=self._new_reference())
+        calls = []
+        with self.assertRaises(ValidationError) as error:
+            calls, _values = self._initiate(tx)
+        self.assertEqual(
+            error.exception.args[0], "ePays: This payment method is no longer available."
+        )
+        self.assertFalse(calls)
+
+    def test_a_payment_keeps_the_merchant_domain_it_was_created_with(self):
+        """ A payment made before the domain was removed is still read: it stored its own. """
+        tx = self._create_epays_transaction(epays_merchant_domain='old.example.com')
+        self._remove_merchant_domain()
+        response = FakeResponse(200, {'status': 'SUCCESS', 'data': {'status': 'Pending'}})
+        with patch(REQUESTS_PATH, return_value=response) as request_mock, \
+                mute_logger(PROVIDER_LOGGER):
+            tx._epays_request_payment('GET')
+        self.assertEqual(
+            request_mock.call_args.kwargs['headers']['X-Merchant-Domain'], 'old.example.com'
+        )
+
+    def test_the_upgrade_takes_the_merchant_domain_of_the_last_payment(self):
+        """ 18.0.1.0.14: a provider in use without a merchant domain keeps working, with the domain
+        ePays last accepted from it. One that took no payment is left for its administrator. """
+        self.provider.write({'state': 'test', 'is_published': False})
+        self._create_epays_transaction(epays_merchant_domain='old.example.com')
+        self._create_epays_transaction(epays_merchant_domain='shop.example.org')
+        self._create_transaction(
+            'redirect', reference=self._new_reference(), epays_merchant_domain='never.example.com'
+        )
+        self._migrate_to_1_0_14()
+        self.assertEqual(self.provider.epays_merchant_domain, 'shop.example.com', "Kept.")
+
+        self._remove_merchant_domain()
+        self._migrate_to_1_0_14()
+        self.assertEqual(self.provider.epays_merchant_domain, 'shop.example.org')
+
+        self.env['payment.transaction'].search([('provider_id', '=', self.provider.id)]).write({
+            'provider_reference': False,
+        })
+        self._remove_merchant_domain()
+        self._migrate_to_1_0_14()
+        self.assertFalse(self.provider.epays_merchant_domain, "ePays accepted no payment from it.")
+
+    def test_s21_a_master_key_is_not_stored_without_an_encryption_key(self):
+        """ S21: a key derived from nothing would be the same on every server. """
+        stored = self.provider.epays_master_key
+        with patch.object(type(self.provider), '_epays_get_key_material', return_value=False), \
+                mute_logger(PROVIDER_LOGGER):
+            with self.assertRaises(ValidationError) as error:
+                self.provider.write({'epays_master_key': 'a-new-master-key'})
+            self.assertIn("no encryption key", error.exception.args[0])
+            self.assertIsNone(self.provider._epays_read_secret('epays_master_key'))
+            self.assertEqual(self.provider._epays_get_credentials('production')[1], '')
+        self.assertEqual(self.provider.epays_master_key, stored)
+        with self.assertRaises(ValueError):
+            epays_utils.encrypt_secret('key', '')
+
+    @mute_logger(PROVIDER_LOGGER)
+    def test_the_return_address_does_not_follow_an_unknown_host(self):
+        """ With Odoo's website, `get_base_url` is the address the request named, and Odoo answers
+        any name its proxy lets through. """
+        tx = self._create_transaction('redirect', reference=self._new_reference())
+        configured_url = self.env['ir.config_parameter'].get_param('web.base.url')
+
+        def notify_url(request_url):
+            with patch.object(type(self.provider), 'get_base_url', return_value=request_url):
+                payload = tx._epays_prepare_payment_request_payload(
+                    'sandbox', self.provider._epays_get_merchant_domain(), tx.create_date,
+                )
+            self.assertTrue(payload['notifyUrl'].startswith(payload['merchantUrl']))
+            return payload['notifyUrl']
+
+        self.assertEqual(self.provider.epays_merchant_domain, 'shop.example.com')
+        return_path = '/payment/epays/return/sandbox'
+        self.assertEqual(
+            notify_url('https://evil.example/'), f'{configured_url.rstrip("/")}{return_path}',
+            "Another host is not followed.",
+        )
+        for known_url in (
+            'https://shop.example.com/', 'https://www.shop.example.com/', configured_url,
+        ):
+            with self.subTest(known_url=known_url):
+                self.assertEqual(notify_url(known_url), f'{known_url.rstrip("/")}{return_path}')
+        # A parent of the merchant domain is another party's: `co.uk`, or the host of a hosted shop.
+        for other_url in (
+            'https://shop.example.com.evil.example/', 'https://example.com/', 'https://com/',
+        ):
+            with self.subTest(other_url=other_url):
+                self.assertEqual(
+                    notify_url(other_url), f'{configured_url.rstrip("/")}{return_path}'
+                )
+        self.provider.epays_merchant_domain = 'www.example.com'
+        self.assertEqual(
+            notify_url('https://example.com/'), f'https://example.com{return_path}',
+            "The domain without its www. is the same shop.",
+        )
+
+        # A provider enabled before the merchant domain was required: no host it does not know.
+        self._remove_merchant_domain()
+        self.assertEqual(
+            notify_url('https://other.example/'), f'{configured_url.rstrip("/")}{return_path}'
+        )
+        self.assertEqual(notify_url(configured_url), f'{configured_url.rstrip("/")}{return_path}')
+
+    def test_the_return_route_logs_nothing_it_did_not_check(self):
+        """ A line break in the payment id would write a false line in the server log. """
+        controller_logger = 'odoo.addons.payment_epays.controllers.main'
+        url = self._build_url(
+            '/payment/epays/return/sandbox?paymentId=x%0a2027-01-01 00:00:00,000 1 INFO fake'
+        )
+        with self.assertLogs(controller_logger, level='INFO') as logs:
+            self.url_open(url, allow_redirects=False)
+        messages = [record.getMessage() for record in logs.records]
+        self.assertTrue(messages)
+        self.assertFalse([message for message in messages if '\n' in message or 'fake' in message])
+
+        with self.assertLogs(controller_logger, level='INFO') as logs:
+            self.url_open(
+                self._build_url('/payment/epays/return/sandbox?paymentId=PAY-1'),
+                allow_redirects=False,
+            )
+        self.assertIn('for payment PAY-1', logs.records[0].getMessage())
+
+    def test_unanswered_requests_follow_the_provider_company(self):
+        request = self.env['payment.epays.unanswered.request'].create({
+            'provider_id': self.provider.id, 'environment': 'sandbox', 'udf2': 'S00042',
+        })
+        self.assertEqual(request.company_id, self.provider.company_id)
+        company_b = self.env['res.company'].create({'name': "Company B"})
+        admin_b = self.env['res.users'].create({
+            'name': "Admin B", 'login': 'admin_b',
+            'company_id': company_b.id, 'company_ids': [Command.set(company_b.ids)],
+            'groups_id': [Command.set([self.env.ref('base.group_system').id])],
+        })
+        Request = self.env['payment.epays.unanswered.request']
+        self.assertFalse(
+            Request.with_user(admin_b).search([]),
+            "Another company's admin does not read this company's order references.",
+        )
+        with self.assertRaises(AccessError):
+            request.with_user(admin_b).read(['udf2'])
+        admin_a = self.env.ref('base.user_admin')
+        self.assertIn(request, Request.with_user(admin_a).search([]))
+
+    #=== The shop's call budget (S32) ===#
+
+    def _in_one_minute(self, minute=1000):
+        """ Keep the tests of the call budget in one clock minute. """
+        CallCount = type(self.env['payment.epays.call.count'])
+        return patch.object(CallCount, '_epays_get_minute', return_value=minute)
+
+    def _set_calls(self, caller, calls, minute=1000):
+        CallCount = self.env['payment.epays.call.count']
+        CallCount.search([('minute', '=', minute), ('caller', '=', caller)]).unlink()
+        CallCount.create({'minute': minute, 'caller': caller, 'calls': calls})
+        self.env.flush_all()
+
+    def _get_calls(self, caller):
+        return self.env['payment.epays.call.count'].with_context(
+            **{const.CALLER_CONTEXT_KEY: caller}
+        )._epays_get_calls(caller)
+
+    def test_s32_every_request_to_epays_is_counted_by_kind_of_caller(self):
+        """ S32: one count for the whole database, that every worker reads. A call nobody marked
+        is a customer's. """
+        response = FakeResponse(200, {'status': 'SUCCESS', 'data': {}})
+
+        def call(provider):
+            provider._epays_make_request(
+                'GET', '/api/v2/Payments/P1', environment='sandbox', domain='shop.example.com',
+            )
+
+        with self._in_one_minute(), patch(REQUESTS_PATH, return_value=response), \
+                mute_logger(PROVIDER_LOGGER):
+            call(self.provider)
+            call(self.provider.with_context(**{const.CALLER_CONTEXT_KEY: 'anything'}))
+            call(self.provider.with_context(**{const.CALLER_CONTEXT_KEY: 'scheduler'}))
+            call(self.provider._epays_as_merchant())
+            self.assertEqual(
+                [self._get_calls(caller) for caller in ('customer', 'scheduler', 'merchant')],
+                [2, 1, 1],
+            )
+            self.provider.write({'epays_sandbox_master_key': False})
+            with self.assertRaises(EpaysApiError):
+                call(self.provider)
+            self.assertEqual(self._get_calls('customer'), 2, "A request not sent is not counted.")
+        with self._in_one_minute(1001):
+            self.assertEqual(self._get_calls('customer'), 0, "The next minute starts at zero.")
+
+    def test_s32_customers_stop_at_their_share_of_the_call_budget(self):
+        """ S32: a payment start is refused before any call, and a read on a public route goes back
+        to the scheduled check, as a limited one does (S10). """
+        now = fields.Datetime.now()
+        budget = const.CALL_BUDGETS['customer']
+        waiting_tx = self._create_epays_transaction(state='cancel')
+        waiting_tx.epays_watch_until = now - timedelta(days=9)
+        with self._in_one_minute(), mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER):
+            # The scheduled check's calls are not the customers'.
+            self._set_calls('scheduler', 10 * budget)
+            self._set_calls('customer', budget - 1)
+            tx = self._create_transaction('redirect', reference=self._new_reference())
+            calls, _values = self._initiate(tx)
+            self.assertEqual([call['method'] for call in calls], ['POST'])
+
+            self._set_calls('customer', budget)
+            tx = self._create_transaction('redirect', reference=self._new_reference())
+            calls = []
+            with self.assertLogs(CALL_COUNT_LOGGER, level='WARNING'), \
+                    self.assertRaises(ValidationError) as error:
+                calls, _values = self._initiate(tx)
+            self.assertEqual(
+                error.exception.args[0],
+                "ePays: Too many payments are being made right now. Please try again in a minute.",
+            )
+            self.assertFalse(calls, "Refused before any call.")
+
+            with self._patch_make_request(lambda *args, **kwargs: {}) as make_request_mock:
+                waiting_tx._handle_notification_data(
+                    'epays', self._notification_data(waiting_tx)
+                )
+                waiting_tx._epays_refresh_for_status_page()
+            make_request_mock.assert_not_called()
+            self.assertGreaterEqual(waiting_tx.epays_watch_until, now + const.LATE_CHARGE_WINDOW)
+
+        with self._in_one_minute(1001), mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER):
+            tx = self._create_transaction('redirect', reference=self._new_reference())
+            PAYMENT_STARTS.clear()
+            calls, _values = self._initiate(tx)
+            self.assertEqual([call['method'] for call in calls], ['POST'], "The next minute.")
+
+    def test_s32_the_scheduler_stops_at_its_share_and_goes_on_at_the_next_run(self):
+        """ S32: the payments not read yet wait, and the next run starts where this one stopped. """
+        txs = self._create_waiting_transactions(3)
+        budget = const.CALL_BUDGETS['scheduler']
+        polled = []
+
+        def handler(provider, method, path, **kwargs):
+            polled.append(path.rsplit('/', 1)[1])
+            provider.env['payment.epays.call.count']._epays_count()  # As the real call does.
+            return {'status': 'Pending'}
+
+        with self._in_one_minute(), mute_logger(CALL_COUNT_LOGGER):
+            # The customers' calls are not the scheduled check's.
+            self._set_calls('customer', 10 * budget)
+            self._set_calls('scheduler', budget - 1)
+            self._run_cron(handler)
+            self.assertEqual(polled, [txs[0].provider_reference])
+            self.assertEqual(self._get_calls('scheduler'), budget)
+            self.assertEqual(self._get_cron_position(), str(txs[0].id))
+            self.assertEqual(len(self._get_cron_triggers()), 1, "A follow-up run reads the others.")
+
+            self._run_cron(handler)
+            self.assertEqual(polled, [txs[0].provider_reference], "Nothing in the same minute.")
+            self.assertEqual(self._get_cron_position(), str(txs[0].id))
+
+        with self._in_one_minute(1001):
+            self._run_cron(handler)
+        self.assertEqual(polled, txs.mapped('provider_reference'))
+        self.assertFalse(self._get_cron_position(), "Every payment had its turn.")
+
+    def test_s32_the_scheduler_forgets_the_counts_of_old_minutes(self):
+        CallCount = self.env['payment.epays.call.count']
+        self._set_calls('customer', 5, minute=1000 - const.CALL_COUNT_KEPT_MINUTES - 1)
+        self._set_calls('customer', 7, minute=1000 - const.CALL_COUNT_KEPT_MINUTES)
+        with self._in_one_minute():
+            self._run_cron(lambda *args, **kwargs: {'status': 'Pending'})
+        CallCount.invalidate_model()
+        self.assertEqual(
+            CallCount.search([('minute', '<=', 1000)]).mapped('calls'), [7]
+        )
+
+    def test_s32_a_merchant_action_is_counted_and_never_refused(self):
+        """ S32: the merchant's own check reads ePays whatever the others used. """
+        tx = self._create_epays_transaction(state='pending')
+        data = self._payment_data(tx, status='Pending', result='')
+        response = FakeResponse(200, {'status': 'SUCCESS', 'data': data})
+        with self._in_one_minute(), mute_logger(TX_LOGGER, PROVIDER_LOGGER, PAYMENT_TX_LOGGER):
+            for caller in ('customer', 'scheduler', 'merchant'):
+                self._set_calls(caller, 1000)
+            with patch(REQUESTS_PATH, return_value=response) as request_mock:
+                tx.action_epays_check_status()
+                self.provider.action_epays_test_connection()
+            self.assertEqual(request_mock.call_count, 2)
+            self.assertEqual(self._get_calls('merchant'), 1002)
+            self.assertEqual(self._get_calls('customer'), 1000)
+
+    def test_s32_a_budget_that_cannot_be_counted_lets_the_call_through(self):
+        """ S32: a database problem must not stop payments. The other limits still hold. """
+        response = FakeResponse(200, {'status': 'SUCCESS', 'data': {}})
+        CallCount = self.env['payment.epays.call.count']
+        with patch.object(type(self.env.registry), 'cursor', side_effect=OperationalError), \
+                patch(REQUESTS_PATH, return_value=response) as request_mock, \
+                self.assertLogs(CALL_COUNT_LOGGER, level='WARNING') as logs, \
+                mute_logger(PROVIDER_LOGGER):
+            self.provider._epays_make_request(
+                'GET', '/api/v2/Payments/P1', environment='sandbox', domain='shop.example.com',
+            )
+            self.assertTrue(CallCount._epays_has_budget())
+        request_mock.assert_called_once()
+        self.assertEqual(len(logs.records), 2)
+
+    def test_s32_two_workers_counting_at_once_both_count(self):
+        """ The second transaction fails on the first one's row, and counts again. """
+        CallCount = self.env['payment.epays.call.count']
+        real_cursor = self.env.registry.cursor
+        attempts = []
+
+        def cursor(registry, *args, **kwargs):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise SerializationFailure
+            return real_cursor(*args, **kwargs)
+
+        with self._in_one_minute(), patch.object(type(self.env.registry), 'cursor', cursor):
+            CallCount._epays_count()
+            self.assertEqual(self._get_calls('customer'), 1)

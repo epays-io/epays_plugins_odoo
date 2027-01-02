@@ -2,7 +2,6 @@
 
 import json
 import logging
-import re
 import time
 import uuid
 from datetime import timedelta
@@ -17,6 +16,7 @@ from odoo.exceptions import UserError, ValidationError
 from odoo.http import request
 from odoo.tools import SQL, config
 from odoo.tools.lru import LRU
+from odoo.tools.sql import create_index
 
 from odoo.addons.payment_epays import const
 from odoo.addons.payment_epays import utils as epays_utils
@@ -47,7 +47,9 @@ EPAYS_PAYMENT_LINK_FIELDS = (
 # When each transaction's payment was last read for the public routes, per process. Not worth a
 # column: several workers only read a little more often, and an evicted entry reads once more.
 PAYMENT_READS = LRU(4096)
-PAYMENT_ID_RE = re.compile(const.PAYMENT_ID_PATTERN)
+# When a payment was started for the same documents, per process like the reads. It cannot be a
+# column either: a start that fails is rolled back, and must still count.
+PAYMENT_STARTS = LRU(4096)
 
 
 class PaymentTransaction(models.Model):
@@ -402,19 +404,24 @@ class PaymentTransaction(models.Model):
 
         provider = self.provider_id
         # An already open checkout page can still create a transaction after the provider was
-        # disabled.
-        if provider.state not in ('test', 'enabled'):
+        # disabled. One enabled before the merchant domain was required is not offered either.
+        if provider.state not in ('test', 'enabled') or not provider._epays_get_merchant_domain():
             raise ValidationError(self._epays_compose_customer_message('unavailable'))
 
+        self._epays_count_start()
+        # The shop's budget is asked once, before any call: a start that was let in is not cut
+        # off, as it could then have voided the old payment without creating the new one.
+        if not self.env['payment.epays.call.count']._epays_has_budget():
+            raise ValidationError(self._epays_compose_customer_message('shop_busy'))
         self._epays_lock_documents()
         environment = provider._epays_get_environment()
         gateway_id = self._epays_get_gateway_id(environment)
         lang = self._epays_get_lang(self._epays_get_request_lang())
 
-        self._epays_check_replaced_payments()
+        replaced_txs = self._epays_check_replaced_payments()
         # One live ePays payment per order: going back and paying again reuses the pending payment.
         reused_payment_url = self._epays_reuse_or_retire_earlier_payment(
-            environment, gateway_id, lang=lang
+            environment, gateway_id, lang=lang, open_attempts=len(replaced_txs)
         )
         if reused_payment_url:
             return self._epays_get_redirect_values(reused_payment_url)
@@ -446,6 +453,7 @@ class PaymentTransaction(models.Model):
 
         details = epays_utils.read_payment(payment_data)
         payment_id, redirect_url = details['payment_id'], details['redirect_url']
+        redirect_url = redirect_url.strip() if isinstance(redirect_url, str) else redirect_url
         if not payment_id or not self._epays_is_valid_redirect_url(redirect_url, environment):
             # Not the response: its link is a bearer link, and it holds the customer's data.
             _logger.warning(
@@ -494,6 +502,72 @@ class PaymentTransaction(models.Model):
                     SQL.identifier(documents._table), tuple(documents.ids),
                 ))
 
+    def init(self):
+        """ Index the provider reference: the return route is public and finds a transaction by
+        that column alone, so that without an index every call, also one for an id nobody holds,
+        reads the whole table. The field is Odoo's, and is not redefined for this: its label and
+        help would become this addon's to translate.
+        """
+        super().init()
+        create_index(
+            self.env.cr, 'payment_transaction_epays_provider_reference_idx', self._table,
+            ['provider_reference'], where='provider_reference IS NOT NULL',
+        )
+
+    def _epays_count_start(self):
+        """ Count this start of a payment for the documents, and refuse it over the limit.
+
+        Each click on Pay makes Odoo read and create payments on ePays, which counts the calls of
+        every customer of the shop together: a script clicking for one cart must not use them up.
+        A start counts before any call, and also when it fails. A request that Odoo retries after a
+        concurrent one counts again, so two clicks at once can count as three. A payment without
+        documents (a payment link, `/payment/pay`) reads and reuses nothing, but each start still
+        creates a payment on ePays: it is counted by its customer.
+
+        Note: self.ensure_one()
+
+        :return: None
+        :raise ValidationError: If too many payments were started for the documents.
+        """
+        self.ensure_one()
+        custom_fields = self._epays_get_custom_fields()
+        documents = custom_fields['udf2'] or custom_fields['udf3']
+        key = (
+            self.env.cr.dbname, self.provider_id.id, custom_fields['udf2'], custom_fields['udf3'],
+            False if documents else self.partner_id.id,
+        )
+        window_start = time.monotonic() - const.START_LIMIT_WINDOW
+        starts = [start for start in PAYMENT_STARTS.get(key, ()) if start > window_start]
+        if len(starts) >= const.START_LIMIT:
+            _logger.info(
+                "too many payments were started for %s; not starting transaction %s",
+                documents or f"partner {self.partner_id.id}", self.reference,
+            )
+            raise ValidationError(self._epays_compose_customer_message('too_many_attempts'))
+        PAYMENT_STARTS[key] = (*starts, time.monotonic())
+
+    def _epays_check_open_attempts(self, open_attempts):
+        """ Refuse a new payment on documents with too many replaced payments that can still be
+        paid: each retry reads them all, so their number is what one click costs on ePays.
+
+        It runs after they were read, as one that was paid or is with the gateway says more, and
+        before anything is voided.
+
+        Note: self.ensure_one()
+
+        :param int open_attempts: The replaced payments a retry reads, those about to be replaced
+                                  included.
+        :return: None
+        :raise ValidationError: If there are too many.
+        """
+        self.ensure_one()
+        if open_attempts >= const.OPEN_ATTEMPT_LIMIT:
+            _logger.info(
+                "%s replaced ePays payments can still be paid on the documents of transaction %s; "
+                "not creating another one", open_attempts, self.reference,
+            )
+            raise ValidationError(self._epays_compose_customer_message('too_many_attempts'))
+
     def _epays_get_idempotency_key(self):
         """ Return a new idempotency key for the payment request of this attempt.
 
@@ -515,10 +589,16 @@ class PaymentTransaction(models.Model):
         """ Return the rendering values of the redirect form to the given ePays payment page.
 
         The query parameters of the payment URL are passed separately: a GET form drops the query
-        string of its action.
+        string of its action. Both are masked in logs, see `epays_utils.Unlogged`.
         """
         url_params = dict(parse_qsl(urlsplit(redirect_url).query, keep_blank_values=True))
-        return {'api_url': redirect_url, 'url_params': url_params}
+        # Odoo logs these values: the URL and its token are a bearer link.
+        return {
+            'api_url': epays_utils.Unlogged(redirect_url),
+            'url_params': {
+                name: epays_utils.Unlogged(value) for name, value in url_params.items()
+            },
+        }
 
     def _epays_check_replaced_payments(self):
         """ Refuse a new payment on documents that a replaced payment or a merchant review holds up.
@@ -530,7 +610,8 @@ class PaymentTransaction(models.Model):
 
         Note: self.ensure_one()
 
-        :return: None
+        :return: The replaced transactions that were read: what a retry costs on ePays.
+        :rtype: recordset of `payment.transaction`
         :raise ValidationError: If no new payment can be made, or if ePays cannot be reached.
         """
         self.ensure_one()
@@ -556,6 +637,7 @@ class PaymentTransaction(models.Model):
                 self._epays_raise_still_confirming(tx)
             if epays_utils.get_payment_state(payment_data)[0] == 'done':
                 self._epays_raise_already_paid(tx)
+        return replaced_txs
 
     def _epays_find_live_attempts(self, environment):
         """ Return the earlier transactions whose ePays payment can still be paid, newest first.
@@ -588,7 +670,9 @@ class PaymentTransaction(models.Model):
             *document_domain,
         ], order='id desc').filtered(lambda t: not t._epays_is_refused())
 
-    def _epays_reuse_or_retire_earlier_payment(self, environment, gateway_id=None, lang=None):
+    def _epays_reuse_or_retire_earlier_payment(
+        self, environment, gateway_id=None, lang=None, open_attempts=0
+    ):
         """ Reuse the pending ePays payment of an earlier attempt on the same documents, and retire
         the others.
 
@@ -606,6 +690,10 @@ class PaymentTransaction(models.Model):
           again and nothing new is created;
         - cancelled, voided, expired or refunded: it is updated in Odoo.
 
+        A new payment is refused once the documents have `const.OPEN_ATTEMPT_LIMIT` replaced
+        payments that can still be paid, before anything is voided; a payment that can be reused
+        still is.
+
         If ePays cannot be reached while checking, the generic connection error is raised rather
         than creating a new payment: a failed check must never leave two payable links for one
         order.
@@ -615,14 +703,16 @@ class PaymentTransaction(models.Model):
         :param str environment: The environment this transaction would use.
         :param str gateway_id: The ePays gateway this transaction would open, if any.
         :param str lang: The language this transaction would open the page in (`en` or `ar`).
+        :param int open_attempts: The replaced payments already read for this retry.
         :return: The payment page to redirect to if a payment was reused, `None` otherwise.
         :rtype: str|None
-        :raise ValidationError: If the order is already paid, if its payment is with the gateway, or
-                                if ePays cannot be reached.
+        :raise ValidationError: If the order is already paid, if its payment is with the gateway, if
+                                too many payments are open, or if ePays cannot be reached.
         """
         self.ensure_one()
         attempts = self._epays_find_live_attempts(environment)
         if not attempts:
+            self._epays_check_open_attempts(open_attempts)
             return None
         # Two clicks on Pay at once must not both take over the same payment: the second waits
         # here, then fails on the first one's update and Odoo retries it with fresh data.
@@ -635,13 +725,10 @@ class PaymentTransaction(models.Model):
         changes = self._epays_get_payment_changes(newest, newest_data, gateway_id, lang)
         reused_tx = newest if self._epays_can_reuse(newest, newest_data, changes) else self.browse()
 
-        for tx, payment_data in payments:
-            if tx == reused_tx:
-                continue
-            if epays_utils.is_at_bank(payment_data):
-                self._epays_raise_still_confirming(tx)
-            if epays_utils.get_payment_state(payment_data)[0] == 'done':
-                self._epays_raise_already_paid(tx)
+        replaced = [(tx, payment_data) for tx, payment_data in payments if tx != reused_tx]
+        self._epays_check_replaceable(replaced)
+        if not reused_tx:  # Those read here are about to be replaced too.
+            self._epays_check_open_attempts(open_attempts + len(payments))
 
         for tx, payment_data in payments:
             if tx != reused_tx:
@@ -650,6 +737,22 @@ class PaymentTransaction(models.Model):
             self._epays_take_over_payment(reused_tx)
             return self.epays_payment_url
         return None
+
+    def _epays_check_replaceable(self, payments):
+        """ Refuse to replace payments one of which is with the gateway or was paid.
+
+        Note: self.ensure_one()
+
+        :param list payments: The live attempts to replace, as (transaction, v2 payment details).
+        :return: None
+        :raise ValidationError: If one of them stops the new payment.
+        """
+        self.ensure_one()
+        for tx, payment_data in payments:
+            if epays_utils.is_at_bank(payment_data):
+                self._epays_raise_still_confirming(tx)
+            if epays_utils.get_payment_state(payment_data)[0] == 'done':
+                self._epays_raise_already_paid(tx)
 
     def _epays_get_payment_changes(self, candidate, payment_data, gateway_id, lang):
         """ Return what changed since the earlier attempt created its pending payment.
@@ -829,23 +932,16 @@ class PaymentTransaction(models.Model):
             replaced_txs._set_canceled(self._epays_get_replaced_message())
 
     def _epays_is_valid_redirect_url(self, redirect_url, environment):
-        """ Check that the payment URL is https on the host of the configured ePays API.
+        """ Check that the payment URL is https on the host of the configured ePays API, for a
+        browser as for Odoo (see `epays_utils.get_https_host`).
 
-        :param str redirect_url: The payment URL returned by ePays.
+        :param str redirect_url: The payment URL returned by ePays, trimmed.
         :param str environment: The environment of the transaction.
         :return: Whether the customer can be redirected to the URL.
         :rtype: bool
         """
-        if not redirect_url or not isinstance(redirect_url, str):
-            return False
-        parsed_url = urlsplit(redirect_url.strip())
         api_host = urlsplit(self.provider_id._epays_get_api_url(environment)).hostname
-        return bool(
-            parsed_url.scheme == 'https'
-            and parsed_url.hostname
-            and api_host
-            and parsed_url.hostname.lower() == api_host.lower()
-        )
+        return bool(api_host) and epays_utils.get_https_host(redirect_url) == api_host.lower()
 
     def _epays_prepare_payment_request_payload(
         self, environment, domain, expires_at, gateway_id=None
@@ -860,7 +956,7 @@ class PaymentTransaction(models.Model):
         :rtype: dict
         """
         provider = self.provider_id
-        base_url = provider.get_base_url()
+        base_url = provider._epays_get_base_url()
         charged_amount, charged_currency, _rate = self._epays_get_charge()
         expires_at_epays = expires_at + const.EPAYS_TIMEZONE_OFFSET
         lang = self._epays_get_lang(self._epays_get_request_lang())
@@ -1033,6 +1129,9 @@ class PaymentTransaction(models.Model):
                 "quoting the reference %s.", self.reference,
             ),
             'unavailable': "ePays: " + _("This payment method is no longer available."),
+            'shop_busy': "ePays: " + _(
+                "Too many payments are being made right now. Please try again in a minute."
+            ),
             'already_paid': "ePays: " + _("This order has already been paid."),
             'still_confirming': "ePays: " + _(
                 "Your previous payment for this order is still being confirmed. If you completed "
@@ -1042,6 +1141,9 @@ class PaymentTransaction(models.Model):
             'not_closed': "ePays: " + _(
                 "Your previous payment for this order could not be closed yet. Please try again "
                 "in a few minutes."
+            ),
+            'too_many_attempts': "ePays: " + _(
+                "Too many payments were started for this order. Please try again later."
             ),
             'no_rate': "ePays: " + _(
                 "Payments in %(currency)s cannot be taken at the moment. Please contact us.",
@@ -1191,8 +1293,9 @@ class PaymentTransaction(models.Model):
             return tx
 
         payment_id = epays_utils.get_notified_payment_id(notification_data)
-        if not isinstance(payment_id, str) or not PAYMENT_ID_RE.match(payment_id.strip()):
+        if not epays_utils.is_payment_id(payment_id):
             raise ValidationError("ePays: " + _("Received data with missing payment id."))
+        payment_id = payment_id.strip()
         no_match_message = "ePays: " + _(
             "No transaction found matching payment id %s.", payment_id
         )
@@ -1202,7 +1305,7 @@ class PaymentTransaction(models.Model):
         if environment not in dict(const.ENVIRONMENTS):
             raise ValidationError(no_match_message)
         txs = self.search([
-            ('provider_reference', '=', payment_id.strip()),
+            ('provider_reference', '=', payment_id),
             ('provider_code', '=', 'epays'),
             ('epays_environment', '=', environment),
         ], order='id desc')
@@ -1262,6 +1365,8 @@ class PaymentTransaction(models.Model):
         """
         self.ensure_one()
         self.provider_id._epays_check_admin_access()
+        caller = {const.CALLER_CONTEXT_KEY: 'merchant'}
+        self = self.with_context(**caller)  # noqa: PLW0642 - as Odoo sets a context.
         replaced_txs = self._epays_get_document_transactions().filtered(
             lambda t: t.provider_code == 'epays' and t.state == 'cancel'
             and t._epays_owns_payment()
@@ -1455,7 +1560,8 @@ class PaymentTransaction(models.Model):
     def _epays_may_read_payment(self):
         """ Return whether the public routes may read this transaction's payment now.
 
-        Their id could otherwise keep Odoo's workers and ePays's rate limit busy.
+        Their id could otherwise keep Odoo's workers and ePays's rate limit busy. The shop's call
+        budget (S32) is asked too, after this payment's own limit, which costs no query.
 
         Note: self.ensure_one()
 
@@ -1463,7 +1569,10 @@ class PaymentTransaction(models.Model):
         :rtype: bool
         """
         self.ensure_one()
-        return len(self._epays_get_recent_reads()) < const.FETCH_LIMIT
+        return (
+            len(self._epays_get_recent_reads()) < const.FETCH_LIMIT
+            and self.env['payment.epays.call.count']._epays_has_budget()
+        )
 
     def _epays_count_read(self):
         """ Count a read of this transaction's payment, before it starts.
@@ -1680,10 +1789,12 @@ class PaymentTransaction(models.Model):
             details = epays_utils.read_payment(payment_data)
             _logger.warning(
                 "the payment details received from ePays for transaction %s do not match it (%s): "
-                "ePays has %s %s, udf2 %r, udf3 %r; the transaction has %s %s, udf2 %r, udf3 %r",
+                "ePays has %s %s, udf2 %r, udf3 %r; the transaction has %s %s, udf2 %r, udf3 %r, "
+                "environment %s",
                 self.reference, ', '.join(mismatches),
                 details['amount'], details['currency'], details['udf2'], details['udf3'],
                 self.amount, self.currency_id.name, self.epays_udf2, self.epays_udf3,
+                self._epays_get_environment(),
             )
             return self._epays_hold_payment(payment_data)
         if not self._epays_is_needed():
@@ -1906,10 +2017,16 @@ class PaymentTransaction(models.Model):
             self.payment_method_id = gateway.payment_method_id
 
     def _epays_get_mismatches(self, payment_data):
-        """ Return what, among the amount, the currency and the reference, does not match.
+        """ Return what, among the amount, the currency, the reference and the environment, does
+        not match.
 
         The reference check compares the sales orders (udf2) and invoices (udf3) that this
         transaction sent. It is skipped when ePays does not return `customFields`.
+
+        The environment (S31): a payment keeps the environment it was created in, so a link made
+        on a test server before the provider went to Production is still read there, and a test
+        card can complete it. It is no money, and must not pay a document of a shop that now
+        takes real payments. A production payment read in another mode is real money, and counts.
 
         :param dict payment_data: The `data` of the v2 payment details.
         :return: The names of the mismatching values.
@@ -1918,6 +2035,9 @@ class PaymentTransaction(models.Model):
         mismatches = self._epays_get_amount_mismatches(payment_data)
         if epays_utils.has_reference_mismatch(payment_data, self.epays_udf2, self.epays_udf3):
             mismatches.append('reference')
+        if self.provider_id.epays_mode == 'production' \
+                and self._epays_get_environment() != 'production':
+            mismatches.append('environment')
         return mismatches
 
     def _epays_get_amount_mismatches(self, payment_data):
@@ -2079,8 +2199,19 @@ class PaymentTransaction(models.Model):
         Each of the three steps has its own time, so that a long list of payments, or a slow ePays,
         does not keep the others from running (see `const.CRON_MAX_TIME`).
 
+        Its requests to ePays count towards the scheduled check's share of the shop's call budget
+        (S32): when that is used up, the payments not read yet wait for the next run.
+
+        It first encrypts a master key found stored without encryption: nothing else runs for every
+        provider without a request of a customer.
+
         :return: None
         """
+        caller = {const.CALLER_CONTEXT_KEY: 'scheduler'}
+        self = self.with_context(**caller)  # noqa: PLW0642 - as Odoo sets a context.
+        self.env['payment.epays.call.count']._epays_forget_old_minutes()
+        if self.env['payment.provider']._epays_encrypt_clear_secrets():
+            self.env.cr.commit()  # Not held, with its lock on the provider, while ePays answers.
         self._cron_epays_poll()
         self.env['payment.epays.unanswered.request']._cron_void_orphan_payments(
             self._epays_get_cron_deadline(const.CRON_STEP_SHARE)
@@ -2108,12 +2239,16 @@ class PaymentTransaction(models.Model):
     def _cron_epays_poll(self):
         """ Poll ePays for the transactions whose result is still unknown, oldest first.
 
-        When the time is over, the position is stored and a follow-up run goes on from there: were
-        each run to start over, the same transactions would be left out every time.
+        When the time is over, or the scheduled check's share of the shop's call budget is used
+        up, the position is stored and a follow-up run goes on from there: were each run to start
+        over, the same transactions would be left out every time.
 
         :return: None
         """
         deadline = self._epays_get_cron_deadline(const.CRON_POLL_SHARE)
+        CallCount = self.env['payment.epays.call.count']
+        if not CallCount._epays_has_budget():  # A run just before this one used it up.
+            return
         ICP = self.env['ir.config_parameter'].sudo()
         stored_position = ICP.get_param(const.CRON_POSITION_PARAM) or ''
         position = int(stored_position) if stored_position.isdecimal() else 0
@@ -2156,7 +2291,8 @@ class PaymentTransaction(models.Model):
                     reference,
                 )
                 self.env.cr.rollback()
-            if index < len(txs_to_poll) and time.monotonic() >= deadline:
+            is_last = index == len(txs_to_poll)
+            if not is_last and (time.monotonic() >= deadline or not CallCount._epays_has_budget()):
                 _logger.info(
                     "checked %s ePays payments; the next run checks the other %s",
                     index, len(txs_to_poll) - index,

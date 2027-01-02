@@ -42,6 +42,7 @@ class PaymentEpaysUnansweredRequest(models.Model):
     provider_id = fields.Many2one(
         string="Provider", comodel_name='payment.provider', required=True, ondelete='cascade',
     )
+    company_id = fields.Many2one(related='provider_id.company_id', store=True, index=True)
     environment = fields.Selection(selection=const.ENVIRONMENTS, required=True)
     merchant_domain = fields.Char()
     udf2 = fields.Char(string="Order References")
@@ -100,6 +101,9 @@ class PaymentEpaysUnansweredRequest(models.Model):
         requests = self.search([('create_date', '<=', now - const.UNANSWERED_REQUEST_MIN_AGE)])
         for index, request in enumerate(requests):
             if index and deadline is not None and time.monotonic() >= deadline:
+                break
+            # The scheduled check's share of the shop's call budget (S32) is used up.
+            if not self.env['payment.epays.call.count']._epays_has_budget():
                 break
             reference = request.reference
             if request.create_date < now - const.UNANSWERED_REQUEST_MAX_AGE:

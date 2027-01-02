@@ -10,6 +10,9 @@ const warnings = async (shop: Shop, id: number) =>
 
 test('S19 the merchant checks an order: its replaced payments are read too, at any age', async ({ shop }) => {
   const { orderId, first, second } = await shop.replacePayment();
+  // The customer is gone. ePays's page can send a browser back with the replaced payment's id, and
+  // the return route would then read it before the merchant does.
+  await shop.page.goto('about:blank');
   const days = 30 * 24 * 60;
   shop.makeOlder(first, days);
   shop.setLinkMinutes(first, -days);
@@ -74,17 +77,48 @@ test('S21 the master key: encrypted, never sent to the browser, refused over pla
   }
 
   // A key that cannot be read, in the pair this mode uses, with a readable one in the other pair.
+  // The sandbox pair is put back as it was: this mode sends no other one.
+  const sandboxKey = shop.sql(`SELECT epays_sandbox_master_key FROM payment_provider WHERE id = ${id}`);
+  expect(sandboxKey.startsWith('epays1:'), 'the shop has a sandbox pair').toBe(true);
   try {
-    shop.sql(`UPDATE payment_provider SET epays_sandbox_api_id = epays_api_id, epays_sandbox_master_key = 'epays1:unreadable' WHERE id = ${id}`);
+    shop.sql(`UPDATE payment_provider SET epays_sandbox_master_key = 'epays1:unreadable' WHERE id = ${id}`);
     expect(await warnings(shop, id)).toContain('can no longer be read');
     await page.goto('/shop');
     await shop.addToCart();
     await page.goto('/shop/payment');
     await expect(page.locator('input[name="o_payment_radio"][data-provider-code="epays"]')).toHaveCount(0);
+
+    // Without a sandbox key, this mode has no key at all: the production one stays on production.
+    shop.sql(`UPDATE payment_provider SET epays_sandbox_master_key = NULL WHERE id = ${id}`);
+    const tested = await shop.rpc<{ params: { message: string } }>('payment.provider', 'action_epays_test_connection', [[id]]);
+    expect(tested.params.message).toContain('the production ones are never sent to another server');
   } finally {
-    shop.sql(`UPDATE payment_provider SET epays_sandbox_api_id = NULL, epays_sandbox_master_key = NULL WHERE id = ${id}`);
+    shop.sql(`UPDATE payment_provider SET epays_sandbox_master_key = '${sandboxKey}' WHERE id = ${id}`);
   }
   expect(await warnings(shop, id)).not.toContain('can no longer be read');
+});
+
+test('S22 a master key written to the database in clear is reported, and the scheduled check encrypts it', async ({ shop }) => {
+  const id = await providerId(shop);
+  // The production pair: this shop's mode does not send it, so no payment depends on it meanwhile.
+  const stored = shop.sql(`SELECT epays_master_key FROM payment_provider WHERE id = ${id}`);
+  const read = () => shop.sql(`SELECT epays_master_key FROM payment_provider WHERE id = ${id}`);
+  try {
+    expect(await warnings(shop, id)).not.toContain('stored without encryption');
+    shop.sql(`UPDATE payment_provider SET epays_master_key = 'e2e-clear-key' WHERE id = ${id}`);
+    expect(await warnings(shop, id)).toContain('A master key is stored without encryption');
+
+    const since = shop.now();
+    await shop.runScheduledCheck();
+    expect(read().startsWith('epays1:'), 'encrypted in place').toBe(true);
+    expect(read()).not.toContain('e2e-clear-key');
+    const log = shop.logSince(since);
+    expect(log).toContain(`epays_master_key of provider ${id} was stored without encryption`);
+    expect(log).not.toContain('e2e-clear-key');
+    expect(await warnings(shop, id)).not.toContain('stored without encryption');
+  } finally {
+    shop.sql(`UPDATE payment_provider SET epays_master_key = ${stored ? `'${stored}'` : 'NULL'} WHERE id = ${id}`);
+  }
 });
 
 test('S22 the provider warns about test payments shown to customers and about its exchange rate', async ({ shop, page }) => {

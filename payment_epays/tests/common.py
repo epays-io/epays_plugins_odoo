@@ -7,7 +7,8 @@ from odoo import fields
 
 from odoo.addons.payment.tests.common import PaymentCommon
 from odoo.addons.payment_epays import const
-from odoo.addons.payment_epays.models.payment_transaction import PAYMENT_READS
+from odoo.addons.payment_epays.models.payment_epays_call_count import USED_UP_LOGGED
+from odoo.addons.payment_epays.models.payment_transaction import PAYMENT_READS, PAYMENT_STARTS
 
 MAKE_REQUEST_PATH = (
     'odoo.addons.payment_epays.models.payment_provider.PaymentProvider._epays_make_request'
@@ -107,6 +108,8 @@ class EpaysCommon(PaymentCommon):
     def setUp(self):
         super().setUp()
         PAYMENT_READS.clear()
+        PAYMENT_STARTS.clear()
+        USED_UP_LOGGED.clear()
 
     #=== Helpers ===#
 

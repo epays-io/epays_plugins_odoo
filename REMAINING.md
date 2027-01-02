@@ -20,6 +20,31 @@ invoice paid from its portal link (charged in BHD), a payment request answered t
 orphan voided. What remains is shipping it, the ePays-side release steps below, and real payment
 methods.
 
+## Security review (18.0.1.0.14)
+
+A security review of 18.0.1.0.13 on 2027-01-01 found nine gaps, none of which let an order be paid
+without a verified payment or showed a master key. 18.0.1.0.14 fixes them (see `CHANGELOG.md` and
+*Known gaps* in `CHECKLIST_ODOO.md`). Left:
+
+The decisions taken on 2027-01-01 on what two reviews left open are in 18.0.1.0.14 too: the
+Merchant Domain is required, the shop has one budget of calls to ePays (S32), and the update copies
+no production pair. Left:
+
+- [ ] **WooCommerce** has to follow: S31, S32 and the S21 rule without a fallback for Sandbox mode
+      are not in 1.0.4. Until then the two plugins differ there.
+- [ ] **BENEFIT end to end**: the three debit card tests did not run on 2027-01-01, as the local
+      test merchant listed no active BENEFIT gateway that day.
+- [ ] **The S8 void under the call budget**: Odoo voids a cancelled order's link in the scheduled
+      check, so it waits for the next run when the check used up its 90 calls of the minute. In
+      WooCommerce the cancellation itself voids, and is never refused.
+- [ ] **Not changed, by choice**: the refusal of a key over plain HTTP accepts
+      `X-Forwarded-Proto: https` whatever `proxy_mode` is, as a proxy that ends TLS without
+      `proxy_mode` is common and the header can only be forged by the administrator who is saving
+      the key.
+- [ ] **WooCommerce, a key stored in clear**: it already refuses one (read as unreadable, with
+      that warning). To follow there: the warning that names the cause, and the scheduled check
+      that encrypts it (S22, section 3.3 of the checklist).
+
 ## Review fixes from WooCommerce (18.0.1.0.8)
 
 The plugin's last review changed shared payment logic, so each fix was checked against the addon.

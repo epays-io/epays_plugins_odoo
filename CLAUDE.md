@@ -41,7 +41,7 @@ docker run --rm --network epays-net -e HOST=epays-pg -e USER=odoo -e PASSWORD=od
   cards, local only, never in CI. `cd e2e && npm install && python scripts/shops.py up`, then
   `npm test` (`up --with-18.0.1.0.3` and `npm run test:18.0.1.0.3` reproduce that version's 409);
   `python scripts/shops.py down` removes the shops. `up --shops 3` runs three tests at once. Every
-  scenario S1 to S30 has a test there too; states the real API cannot be made to hold are answers
+  scenario S1 to S32 has a test there too; states the real API cannot be made to hold are answers
   changed by `docker/forward.py`. `e2e/` is outside the addon and its zip.
 - Release zip, from the tagged commit, without tests: `zip -r dist/payment_epays-<version>.zip payment_epays -x '*/__pycache__/*' '*.pyc' '*/tests/*'`.
 
@@ -56,18 +56,34 @@ early for other providers.
   `tests/common.py`), admin actions (*Test connection*, *Find this server's IP address*, *Sync from
   ePays* which fills `payment.epays.gateway`), and 401 diagnosis by ePays reason codes.
 - **`models/payment_transaction.py`** — the flow:
-  1. `_get_specific_rendering_values` first takes the documents' lock (`_epays_lock_documents`: an
+  1. `_get_specific_rendering_values` first counts the start (`_epays_count_start`:
+     `const.START_LIMIT` a minute per documents, or per customer without any, and process, before
+     any ePays call), asks the shop's call budget once (S32, see `payment.epays.call.count` below:
+     a start that was let in is never cut off), then takes the
+     documents' lock (`_epays_lock_documents`: an
      update, as a row lock would leave the second click on a stale snapshot; Odoo retries it). It
      POSTs `/api/v2/Payments` (with an idempotency key), stores
      `provider_reference` = ePays `paymentId` plus environment, domain, expiry, language, charged
      amount/currency/rate and rate source, and the `udf2`/`udf3` custom fields, then redirects. It first reads every live
      attempt on the same documents, reuses the newest if it can and voids the others, a declined
-     one too (`_epays_find_live_attempts`: one live payment per order).
+     one too (`_epays_find_live_attempts`: one live payment per order). No new payment is created once
+     `const.OPEN_ATTEMPT_LIMIT` replaced ones can still be paid (`_epays_check_open_attempts`, after
+     the reads and before any void; reusing the live link stays allowed): each retry reads them all.
+     The redirect values are `epays_utils.Unlogged` strings, as Odoo's `payment` logs them at INFO
+     and the link is a bearer link. `notifyUrl` and `merchantUrl` come from
+     `_epays_get_base_url`: with `website_payment`, `get_base_url` is the request's Host header,
+     followed only for the merchant domain, its sub-domains, that domain without `www.` or a
+     configured address. The merchant domain is required (`_check_epays_merchant_domain`), and is
+     the configured one only: a provider enabled before that is not offered
+     (`_get_compatible_providers`) and warns. `_epays_make_request` sends nothing without both
+     credentials and a domain, and counts each request it sends.
   2. ePays returns to `/payment/epays/return/<environment>?paymentId=…` (controller). The
      transaction is found **only by stored paymentId and environment**, never by data from the
      notification, and the status is always pulled with `GET /api/v2/Payments/{id}`.
   3. `_epays_apply_payment_details` maps status via `const.PAYMENT_STATUS_MAPPING`; `done` requires
-     amount/currency/udf fields to match (`_epays_get_mismatches`), otherwise error.
+     amount/currency/udf fields to match (`_epays_get_mismatches`), otherwise error. A payment of a
+     test environment is a mismatch too once the provider's mode is Production (S31): it keeps the
+     environment it was created in, and a test card can still complete it.
   4. `_cron_epays_poll_pending` (`data/ir_cron.xml`) polls pending transactions in an age window and
      voids expired links on ePays, and the links of cancelled documents: this addon depends on
      `payment` alone and cannot extend the cancellation of an order. It reads the oldest first and
@@ -145,6 +161,17 @@ early for other providers.
      runs once, so the cron voids what it left open (`_epays_is_left_open`), and a refused orphan
      keeps its `payment.epays.unanswered.request`. On a server without `inFlight`, a payment voided
      during 3-D Secure has no `transactionId` and cannot be told apart.
+- **`models/payment_epays_call_count.py`** — the shop's call budget (S32). The limits above live in
+  each Odoo process and are per payment or order; this table is the one count every worker reads:
+  the requests sent to ePays in a clock minute, by kind of caller (`const.CALLERS`,
+  `const.CALL_BUDGETS`). The caller comes from the context (`const.CALLER_CONTEXT_KEY`), set by the
+  cron (`scheduler`) and the admin actions (`merchant`, `_epays_as_merchant`); anything unmarked is
+  a `customer`, so no path is left without a limit. Customers and the scheduler each stop at their
+  own share, so neither keeps the other from ePays; the merchant is counted and never refused.
+  `_epays_has_budget` is asked once before a start, a public read (`_epays_may_read_payment`) or a
+  payment of the cron, which then stores its position as when its time is over. A call is counted
+  in its own cursor: the request can roll back, and must not hold the row while ePays answers. A
+  count that cannot be read or written lets the call through.
 - **Currency**: ePays only charges `BHD` (`const.CHARGE_CURRENCY`); other currencies are converted
   with Odoo rates at initiation and the conversion recorded on the transaction.
 - **Payment methods** (`data/payment_method_data.xml`, `models/payment_method.py`): one generic
@@ -157,7 +184,8 @@ early for other providers.
   override that sends failed/cancelled shop payments back to `/shop/payment?epays_failed=1`, where
   `static/src/js/payment_form.js` fetches the reason from `/payment/epays/failure`. The JS also hides
   Apple Pay on browsers without `ApplePaySession`.
-- **Multi-company**: one ePays provider per company, created on install and for new companies
+- **Multi-company**: gateways and unanswered requests follow their provider's company
+  (`security/ir_rules.xml`); one ePays provider per company, created on install and for new companies
   (`res_company.py`, `_epays_ensure_provider_per_company`).
 - `const.py` holds all tunables and protocol constants; `utils.py` holds `EpaysApiError` and pure
   helpers, among them the mismatch and API failure checks. Customer messages are in
@@ -185,7 +213,19 @@ early for other providers.
 - **Master keys are encrypted in their columns** (`const.SECRET_PREFIX`, `_epays_clean_credentials`):
   read them with `_epays_read_secret`, never as field values. The key is `epays_encryption_key` in
   `odoo.conf` or `EPAYS_ENCRYPTION_KEY`, else `database.secret`. An unreadable key is no key: it must
-  not fall back on another one.
+  not fall back on another one, and no key material at all is an error (`_epays_encrypt_secret`), never
+  a key derived from an empty value. A key without the prefix was written by SQL: it is used, the
+  form warns, and the cron encrypts it (`_epays_encrypt_clear_secrets`).
+- **The production pair goes to the production server only** (`_epays_get_credentials`): Sandbox and
+  Localhost use the sandbox pair alone, with no fallback, and nothing copies the production pair
+  there: without its pair a mode is not offered, and the form says why. `migrations/18.0.1.0.14`
+  only logs the providers concerned.
+- **The merchant domain never comes from a request.** `_epays_get_merchant_domain` returns the
+  configured one or nothing. `migrations/18.0.1.0.14` filled it in, for providers in use without
+  one, with the domain of their last payment that ePays accepted.
+- **Log nothing from a public request before it is validated** (`epays_utils.is_payment_id`), and
+  validate a URL from ePays with `epays_utils.get_https_host`, which refuses what a browser reads
+  differently from `urlsplit`.
 - Test + Localhost + Published is refused by a constraint; Localhost mode is for a local ePays API.
 - Bump `version` in `__manifest__.py` for any release installed databases must pick up, and put data
   changes for existing databases in `payment_epays/migrations/<version>/`; migrations only undo
@@ -219,12 +259,12 @@ is made in both, with a test named after its scenario in both. Refunds are out o
 | S14 | Current payment mismatch | Not paid, customer told to contact the shop, merchant told by note, log and email, new payments blocked until released |
 | S15 | Order total changed after the payment was created | Compared in fils at the stored rate. A charge above what is due is refused as in S12 |
 | S16 | Acknowledgement | Completed, and declined, cancelled or voided with no money taken: acknowledged. Refused, refunded, or voided after the gateway approved the money: not |
-| S17 | Public routes | At most 5 ePays reads a minute per payment attempt; the scheduler and admin action are exempt; malformed ids rejected without a lookup |
+| S17 | Public routes | At most 5 ePays reads a minute per payment attempt, and 5 payment starts a minute per order; no new payment while 10 replaced ones can still be paid; the scheduler and admin action are exempt; malformed ids rejected without a lookup |
 | S18 | Waiting page | Each poll reads ePays within the limit; a customer whose replaced payment is at the bank keeps waiting |
 | S19 | Admin status check | Reads the current and all replaced payments, at any age |
 | S20 | Request content | Same fields; `lineItems` only when they add up to the fils; description "Order N" in the payment language |
-| S21 | Master key handling | Encrypted with prefix `epays1:`; refused over plain HTTP; an unreadable key warns the admin and never falls back to another key |
-| S22 | Admin warnings | Unreadable key, sandbox shown to customers, no exchange rate, rates over 7 days old |
+| S21 | Master key handling | Encrypted with prefix `epays1:`; refused over plain HTTP; an unreadable key warns the admin and never falls back to another key; the production pair is sent to the production server only: Sandbox and Localhost use the Sandbox pair, and without it the gateway is not offered and the settings say why; an empty encryption key is no key |
+| S22 | Admin warnings | Unreadable key, a key stored without encryption, an encryption key under 32 characters, Sandbox or Localhost mode without the Sandbox pair, sandbox shown to customers, no exchange rate, rates over 7 days old |
 | S23 | Gateway sync | Follows `nextCursor`, up to 10 pages |
 | S24 | Void refused while the customer may be paying | Not reported as a connection failure, no second payment, void retried once ePays allows it |
 | S25 | Merchant releases a refused payment | Answers that refusal only: a later one holds again, and other payments are still read before a new one. Not offered when the document expects nothing |
@@ -233,6 +273,8 @@ is made in both, with a test named after its scenario in both. Refunds are out o
 | S28 | What the merchant is told | In the site's language, whoever triggered the read |
 | S29 | Completed payment that cannot be applied | Read again; the merchant is told once, by note, log and email |
 | S30 | Scheduled read that fails | Payment stays watched, for at most 3 days after the first failure; a good read resets that; other payments are still read |
+| S31 | Completed payment of another environment than Production, in Production mode | Not paid; handled as S14 |
+| S32 | Shop-wide call budget | Every request to ePays is counted per clock minute in one record all workers share, by kind of caller. Customers' requests stop at 150 calls: a payment start is refused before any call ("Too many payments are being made right now. Please try again in a minute."), a read on the return route or waiting page goes back to the scheduler as a limited one does (S10). The scheduler stops its run at 90 calls and goes on at the next one. The merchant's own actions are counted, never refused |
 
 **The one intentional difference in logic:** a late charge on a cancelled order. WooCommerce restores
 the order; Odoo refuses the charge and leaves a refund, as reopening a cancelled Odoo order can have
@@ -249,10 +291,22 @@ undone pickings and invoices.
   action; Odoo has no such state, so `epays_review_needed` and *Allow a New Payment* do it.
 - S17: the limit is per transaction and per Odoo process; WooCommerce shares one limit between
   an order's attempts and its workers, and is the stricter. A limited read goes back to the
-  scheduler in both.
+  scheduler in both. Starts are counted per documents (`udf2`/`udf3`) and per Odoo process.
 - S24: WooCommerce tells a customer back from a replaced payment that no money was taken, on the
   order-pay page. Odoo's session follows the replacement, so that customer never reads it there.
+- S21: WooCommerce always has key material (the site's salts), so it ignores an empty encryption
+  key and warns; Odoo has none without `epays_encryption_key` or `database.secret`, and then
+  refuses to store a master key.
+- S22, a master key stored without encryption: Odoo uses it until the scheduled check has
+  encrypted it; WooCommerce does not use it until then (within 15 minutes, or at once when the
+  settings are saved).
+- S32: Odoo counts in a table written in its own short transaction, WooCommerce in one option row.
+  Odoo voids a cancelled order's link in its scheduler (S8), so that void waits for the next run
+  once the scheduler's 90 calls of the minute are used; WooCommerce's cancellation voids at once and
+  is never refused.
 - S25: Odoo also hides the release on paid documents, as they expect no payment.
+- Return route: WooCommerce's redirect carries the order key, so it needs a token of the attempt in
+  notifyUrl; Odoo's status page shows the payment of the caller's own session only, and needs none.
 - S27: Odoo has no refunded order, so the accounting decides. A refunded invoice owes nothing; an
   order paid outside any transaction whose invoice was reversed is due again, as a reversal can also
   correct an invoice.
@@ -262,6 +316,7 @@ undone pickings and invoices.
   credentials in `wp-config.php` (Odoo providers are per company); the Localhost redirect exception;
   Classic and Blocks; multi-currency adapters; the privacy eraser; the hold-stock guard; a
   cancelled order's thank-you text (Odoo's status page shows the payment as cancelled).
-- Odoo only: the merchant domain as a setting (several websites); multi-document `udf2`/`udf3`;
+- Odoo only: the merchant domain as a required setting (several websites; WooCommerce uses the
+  site's own address); multi-document `udf2`/`udf3`;
   orphan cleanup of invoices paid without order (by `udf3`, also through ePays's text search);
   multi-company; neutralize.

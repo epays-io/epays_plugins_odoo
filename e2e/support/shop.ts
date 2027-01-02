@@ -138,12 +138,37 @@ export class Shop {
   makeOlder(tx: { id: number }, minutes = 10): void {
     this.sql(`UPDATE payment_transaction SET create_date = create_date - interval '${minutes} minutes' WHERE id = ${tx.id}`);
   }
+  /**
+   * Make the shop's count of calls to ePays (S32) read `calls` for a kind of caller, in this minute
+   * and the next ones: no test can make 150 calls in a minute. `clearCallCounts` must follow, or
+   * the tests after this one are refused too.
+   */
+  setCallCount(caller: 'customer' | 'scheduler' | 'merchant', calls: number): void {
+    this.sql(`INSERT INTO payment_epays_call_count (minute, caller, calls)
+      SELECT floor(extract(epoch FROM now()) / 60)::int + ahead, '${caller}', ${calls} FROM generate_series(-1, 5) AS ahead
+      ON CONFLICT (minute, caller) DO UPDATE SET calls = EXCLUDED.calls`);
+  }
+  clearCallCounts(): void {
+    this.sql('DELETE FROM payment_epays_call_count');
+  }
+
   /** Leave `minutes` on a payment's link. */
   setLinkMinutes(tx: { id: number }, minutes: number): void {
     this.sql(`UPDATE payment_transaction SET epays_expires_at = date_trunc('second', now() AT TIME ZONE 'UTC') + interval '${minutes} minutes' WHERE id = ${tx.id}`);
   }
 
-  /** Odoo's log since `since` (an ISO date), for what the customer does not see. */
+  /**
+   * The time of the shop's log, as the start of what `logSince` and `callsSince` read. Docker stamps
+   * a log line with its own clock, which is not this computer's: in Docker Desktop the VM's clock
+   * can be a second off and is corrected while a test runs, so a time taken here would leave out the
+   * first lines, or not, from one read to the next.
+   */
+  now(): string {
+    const clock = spawnSync('docker', ['exec', this.container, 'date', '-u', '+%Y-%m-%dT%H:%M:%S.%3NZ'], { encoding: 'utf8' });
+    return clock.status === 0 ? clock.stdout.trim() : new Date().toISOString();
+  }
+
+  /** Odoo's log since `since` (from `now`), for what the customer does not see. */
   logSince(since: string): string {
     // Odoo logs to stderr.
     const result = spawnSync('docker', ['logs', '--since', since, this.container], { encoding: 'utf8' });

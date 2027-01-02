@@ -542,6 +542,41 @@ if AccountPaymentCommon is not None:
             self.assertEqual(held.state, 'error')
             self.assertFalse(held.epays_review_needed, "It does not block new payments again.")
 
+        @mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER, PROVIDER_LOGGER)
+        def test_s31_a_replaced_test_payment_does_not_pay_the_order_either(self):
+            """ S31: a sandbox link replaced before the switch to Production, then completed with
+            a test card. Handled as S12. """
+            self.ensure_installed('sale')
+            order, (replaced, current) = self._order_and_attempts('cancel', 'draft')
+            current.epays_environment = 'production'
+            self.provider.write({'state': 'enabled', 'epays_mode': 'production'})
+            self._notify(replaced)
+            self.assertEqual(replaced.state, 'error')
+            self.assertTrue(replaced._epays_is_refused())
+            self.assertTrue(replaced.epays_review_needed)
+            self.assertTrue(self._notes(order, 'does not match these documents'))
+
+            self._post_process_recording_calls(replaced)
+            self.assertEqual(order.state, 'draft')
+            self.assertFalse(replaced.payment_id)
+            self.assertEqual(current.state, 'cancel', "The other attempt is stopped.")
+
+        @mute_logger(TX_LOGGER, PAYMENT_TX_LOGGER, PROVIDER_LOGGER)
+        def test_s31_a_released_order_is_never_paid_with_the_test_payment(self):
+            """ S31: the release allows a new payment, it does not record the test one. """
+            self.ensure_installed('sale')
+            order, (held,) = self._order_and_attempts('draft')
+            self.provider.write({'state': 'enabled', 'epays_mode': 'production'})
+            self._notify(held)
+            self.assertTrue(held.epays_review_needed)
+            held.action_epays_release_review()
+            self._notify(held)
+            self.assertEqual(held.state, 'error')
+            self.assertFalse(held.epays_review_needed, "It does not block new payments again.")
+            self._post_process_recording_calls(held)
+            self.assertEqual(order.state, 'draft')
+            self.assertFalse(held.payment_id)
+
         def _create_staff(self, *groups):
             return self.env['res.users'].create({
                 'name': "Staff", 'login': 'epays_staff', 'email': 'staff@example.com',
@@ -1066,8 +1101,9 @@ if AccountPaymentCommon is not None:
         def test_disabled_mid_payment_completes_through_the_cron(self):
             tx = self._create_epays_transaction(state='pending')
             self._set_create_date(tx, fields.Datetime.now() - timedelta(minutes=20))
-            # Switched to production meanwhile: the transaction keeps the sandbox.
-            self.provider.write({'state': 'enabled', 'epays_mode': 'production'})
+            # Switched to another test mode meanwhile: the transaction keeps the sandbox. (After a
+            # switch to Production its payment would be refused, S31.)
+            self.provider.write({'state': 'test', 'is_published': False, 'epays_mode': 'localhost'})
             self.provider.state = 'disabled'
             calls = []
             with patch(REQUESTS_PATH, side_effect=self._fake_api(tx, calls)):

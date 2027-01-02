@@ -3,7 +3,7 @@ default_language_version:
   python: python3
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: cef0300fd0fc4d2a87a85fa2093c6b283ea36f4b  # v5.0.0
     hooks:
       - id: check-xml
       - id: check-yaml
@@ -13,7 +13,7 @@ repos:
         args: ["--fix=lf"]
       - id: check-merge-conflict
   - repo: https://github.com/OCA/pylint-odoo
-    rev: v9.3.3
+    rev: f2f085c9b729d9750c3757ad3710125af525a9be  # v9.3.3
     hooks:
       # Store-blocking checks: manifest keys, licence, version format, missing README, etc.
       - id: pylint_odoo
@@ -24,7 +24,7 @@ repos:
           - --rcfile=.pylintrc-mandatory
           - --valid-odoo-versions=18.0
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.9
+    rev: a56c0b927e6465d37cae3e97d35d4d18ab2b96cd  # v0.16.9
     hooks:
       # Python style, import order and complexity, configured in ruff.toml.
       - id: ruff-check
